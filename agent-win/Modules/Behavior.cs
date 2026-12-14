@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace Divar.Agent;
+namespace Itsentry.Agent;
 
 /// رصد پروسه‌های جدید مشکوک (نسخه‌ی ساده؛ فاز ۱: ETW process-creation با درخت والد-فرزند)
 public class Behavior

@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace Divar.Agent;
+namespace Itsentry.Agent;
 
 public class Heartbeat
 {

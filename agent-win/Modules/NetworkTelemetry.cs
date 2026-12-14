@@ -1,7 +1,7 @@
 using System.Net;
 using System.Runtime.InteropServices;
 
-namespace Divar.Agent;
+namespace Itsentry.Agent;
 
 /// نمونه‌گیری جداول TCP به‌ازای PID (GetExtendedTcpTable) — فاز ۰.
 /// TODO فاز ۱: counter بایت واقعی با ETW (Microsoft-Windows-Tcpip, Throughput events).

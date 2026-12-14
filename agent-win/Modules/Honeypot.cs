@@ -1,6 +1,6 @@
 using System.IO;
 
-namespace Divar.Agent;
+namespace Itsentry.Agent;
 
 /// Honeypot endpoint: کاشتن فایل‌های تله با کاناری-توکن + رصد هر دسترسی به آن‌ها.
 public class Honeypot
@@ -45,7 +45,7 @@ public class Honeypot
         w.Deleted += (s, e) => Touch(e, "deleted");
         w.Created += (s, e) => Touch(e, "created");
         w.EnableRaisingEvents = true;
-        Console.WriteLine($"[divar/honeypot] planted in {dir}");
+        Console.WriteLine($"[itsentry/honeypot] planted in {dir}");
     }
 
     private void Touch(FileSystemEventArgs e, string action)

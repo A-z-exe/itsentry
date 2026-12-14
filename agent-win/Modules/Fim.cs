@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.IO;
 
-namespace Divar.Agent;
+namespace Itsentry.Agent;
 
 /// File Integrity Monitoring: هر تغییر فایل در مسیرهای حساس → رویداد fim.event
 public class Fim
@@ -17,7 +17,7 @@ public class Fim
         {
             if (!Directory.Exists(path))
             {
-                Console.WriteLine($"[divar/fim] path not found, skipping: {path}");
+                Console.WriteLine($"[itsentry/fim] path not found, skipping: {path}");
                 continue;
             }
             var w = new FileSystemWatcher(path)
@@ -30,7 +30,7 @@ public class Fim
             w.Created += OnEvent;
             w.Deleted += OnEvent;
             w.EnableRaisingEvents = true;
-            Console.WriteLine($"[divar/fim] watching {path}");
+            Console.WriteLine($"[itsentry/fim] watching {path}");
         }
     }
 

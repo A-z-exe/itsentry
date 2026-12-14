@@ -1,4 +1,4 @@
-"""Divar server — FastAPI + دریافت رویداد از MQTT + موتور هشدار + بوت تلگرام.
+"""itsentry server — FastAPI + دریافت رویداد از MQTT + موتور هشدار + بوت تلگرام.
 
 اجرا داخل کانتینر: uvicorn app.main:app
 پروسه‌ی تلگرام در همان لوپ asyncio اجرا می‌شود (تک‌پروسه، مناسب زیر ۵۰ هاست).
@@ -22,7 +22,7 @@ from .config import settings
 from .db import Session, init_db
 from .models import Alert, EventRow, Host
 
-log = logging.getLogger("divar")
+log = logging.getLogger("itsentry")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
 # ------------------------------------------------------------------ MQTT ingest
@@ -33,9 +33,9 @@ _loop: asyncio.AbstractEventLoop | None = None
 
 
 def _mqtt_on_message(client, _usr, msg):
-    # topic: divar/{host_id}/{type}[/sub]
+    # topic: itsentry/{host_id}/{type}[/sub]
     parts = msg.topic.split("/")
-    if len(parts) < 3 or parts[0] != "divar":
+    if len(parts) < 3 or parts[0] != "itsentry":
         return
     host_id, evt_type = parts[1], parts[2]
     try:
@@ -69,11 +69,11 @@ def _mqtt_on_message(client, _usr, msg):
 
 def start_mqtt_ingest():
     global _mqtt_client
-    _mqtt_client = mqtt.Client(client_id="divar-server")
+    _mqtt_client = mqtt.Client(client_id="itsentry-server")
     _mqtt_client.on_message = _mqtt_on_message
     _mqtt_client.connect(settings.mqtt_url.replace("mqtt://", "").split(":")[0],
                          int(settings.mqtt_url.rsplit(":", 1)[-1]) if ":" in settings.mqtt_url else 1883)
-    _mqtt_client.subscribe("divar/#")
+    _mqtt_client.subscribe("itsentry/#")
     _mqtt_client.loop_start()
     threading.Thread(target=lambda: _mqtt_client.loop_forever(), daemon=True).start()
     log.info("MQTT ingest started @ %s", settings.mqtt_url)
@@ -97,12 +97,12 @@ router = Router()
 
 @router.message()
 async def cmd_start(message: types.Message):
-    await message.answer("🛡️ Divar SOC bot متصل است. هشدارها همین‌جا ارسال می‌شوند.")
+    await message.answer("🛡️ itsentry SOC bot متصل است. هشدارها همین‌جا ارسال می‌شوند.")
 
 
 async def _run_telegram():
     if not settings.telegram_bot_token:
-        log.warning("DIVAR_TELEGRAM_BOT_TOKEN خالی است — اعلان‌ها فقط در لاگ ثبت می‌شوند")
+        log.warning("ITSENTRY_TELEGRAM_BOT_TOKEN خالی است — اعلان‌ها فقط در لاگ ثبت می‌شوند")
         return
     session = AiohttpSession()
     bot = Bot(token=settings.telegram_bot_token, session=session)
@@ -117,7 +117,7 @@ async def _run_telegram():
         while True:
             alert: Alert = await _alert_queue.get()
             text = (
-                f"🚨 <b>هشدار Divar</b>\n"
+                f"🚨 <b>هشدار itsentry</b>\n"
                 f"🏷 {alert.id}\n"
                 f"⚠️ شدت: {alert.severity} | دسته: {alert.category}\n"
                 f"💻 سیستم: {alert.host_id} | 👤 کاربر: {alert.user or '؟'}\n"
@@ -163,7 +163,7 @@ async def lifespan(_app: FastAPI):
         _mqtt_client.loop_stop()
 
 
-app = FastAPI(title="Divar", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="itsentry", version="0.1.0", lifespan=lifespan)
 
 
 @app.get("/health")

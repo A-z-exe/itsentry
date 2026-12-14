@@ -1,7 +1,7 @@
-"""Divar Agent — Linux/macOS (فاز ۰)
+"""itsentry Agent — Linux/macOS (فاز ۰)
 
 اجرا:  sudo python agent.py -c config.json
-systemd: /etc/systemd/system/divar.service
+systemd: /etc/systemd/system/itsentry.service
 """
 
 import argparse
@@ -29,7 +29,7 @@ def load_config(path: str) -> dict:
 class Agent:
     def __init__(self, cfg: dict):
         self.cfg = cfg
-        self.client = mqtt.Client(client_id=f"divar-{cfg['host_id']}")
+        self.client = mqtt.Client(client_id=f"itsentry-{cfg['host_id']}")
         self.host_id = cfg["host_id"]
 
     def publish(self, etype: str, payload: dict) -> None:
@@ -41,7 +41,7 @@ class Agent:
             "payload": payload,
         }
         with _pub_lock:
-            self.client.publish(f"divar/{self.host_id}/{etype}", json.dumps(evt))
+            self.client.publish(f"itsentry/{self.host_id}/{etype}", json.dumps(evt))
 
     def connect(self) -> None:
         self.client.connect(
@@ -77,7 +77,7 @@ class Agent:
         ]
         for t in threads:
             t.start()
-        print(f"[divar] agent running, host_id={self.host_id} "
+        print(f"[itsentry] agent running, host_id={self.host_id} "
               f"(ctrl+c to stop) — thread: {[t.name for t in threads]}")
         try:
             while True:

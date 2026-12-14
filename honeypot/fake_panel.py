@@ -40,7 +40,7 @@ class Handler(BaseHTTPRequestHandler):
             "type": etype,
             "payload": payload,
         }
-        self.mqtt.publish("divar/HONEY-PANEL/" + etype, json.dumps(evt))
+        self.mqtt.publish("itsentry/HONEY-PANEL/" + etype, json.dumps(evt))
         print(f"[honeypot] {etype} from {self.client_address[0]} {self.path} "
               f"ua={self.headers.get('User-Agent','?')[:60]}", flush=True)
 
@@ -74,7 +74,7 @@ def main() -> None:
     ap.add_argument("--mqtt", default="10.0.0.5:1883")
     args = ap.parse_args()
 
-    client = mqtt.Client(client_id="divar-honeypot")
+    client = mqtt.Client(client_id="itsentry-honeypot")
     host, port = args.mqtt.rsplit(":", 1)
     client.connect(host, int(port))
     client.loop_start()

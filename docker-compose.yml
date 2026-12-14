@@ -4,18 +4,18 @@ services:
     ports:
       - "1883:1883"   # dev: plaintext روی LAN — production: mTLS (8883)
     restart: unless-stopped
-    networks: [divar]
+    networks: [itsentry]
 
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_DB: divar
-      POSTGRES_USER: divar
-      POSTGRES_PASSWORD: divar_dev_pw
+      POSTGRES_DB: itsentry
+      POSTGRES_USER: itsentry
+      POSTGRES_PASSWORD: itsentry_dev_pw
     volumes:
       - pgdata:/var/lib/postgresql/data
     restart: unless-stopped
-    networks: [divar]
+    networks: [itsentry]
 
   ollama:
     image: ollama/ollama
@@ -24,27 +24,27 @@ services:
     volumes:
       - ollama:/root/.ollama
     restart: unless-stopped
-    networks: [divar]
+    networks: [itsentry]
 
-  divar-server:
+  itsentry-server:
     build: ./server
     depends_on: [emqx, postgres, ollama]
     environment:
-      DIVAR_DB_URL: postgresql+psycopg2://divar:divar_dev_pw@postgres/divar
-      DIVAR_MQTT: mqtt://emqx:1883
-      DIVAR_OLLAMA: http://ollama:11434
-      DIVAR_TELEGRAM_BOT_TOKEN: ${DIVAR_TELEGRAM_BOT_TOKEN:-}
-      DIVAR_TELEGRAM_CHAT_ID: ${DIVAR_TELEGRAM_CHAT_ID:-}
-      DIVAR_TRAFFIC_SPIKE_MB_MIN: "100"
-      DIVAR_DEBUG: "0"
+      ITSENTRY_DB_URL: postgresql+psycopg2://itsentry:itsentry_dev_pw@postgres/itsentry
+      ITSENTRY_MQTT: mqtt://emqx:1883
+      ITSENTRY_OLLAMA: http://ollama:11434
+      ITSENTRY_TELEGRAM_BOT_TOKEN: ${ITSENTRY_TELEGRAM_BOT_TOKEN:-}
+      ITSENTRY_TELEGRAM_CHAT_ID: ${ITSENTRY_TELEGRAM_CHAT_ID:-}
+      ITSENTRY_TRAFFIC_SPIKE_MB_MIN: "100"
+      ITSENTRY_DEBUG: "0"
     ports:
       - "8000:8000"
     restart: unless-stopped
-    networks: [divar]
+    networks: [itsentry]
 
 volumes:
   pgdata:
   ollama:
 
 networks:
-  divar:
+  itsentry:

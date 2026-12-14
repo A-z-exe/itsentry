@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Divar.Agent;
+namespace Itsentry.Agent;
 
 public class PanelPolicy
 {
@@ -32,7 +32,7 @@ public class AgentConfig
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"[divar] config error: {ex.Message} — using defaults");
+            Console.Error.WriteLine($"[itsentry] config error: {ex.Message} — using defaults");
             return def;
         }
     }

@@ -1,4 +1,4 @@
-# دیوار (Divar) — پلتفرم امنیتی سازمانی
+# Itsentry — پلتفرم امنیتی سازمانی (ناظر و مدیر پایانه‌ها)
 
 سیستم مانیتورینگ پایانه‌ها (EDR سبک) + شناسایی ترافیک + Honeypot + دستیار هوشمند،
 برای شبکه‌های کوچک/متوسط (زیر ۵۰ سیستم، OS ترکیبی ویندوز/لینوکس/مک).
@@ -10,7 +10,7 @@
                         │  FastAPI + Postgres + Mosquitto(MQTT) + Ollama  │
                         │  Alert Engine ──► Telegram Bot (اعلان فارسی)   │
                         └───────▲────────────────────────────────────────┘
-                                  │ MQTT (divar/#)  [LAN-only]
+                                  │ MQTT (itsentry/#)  [LAN-only]
  ┌────────────────────────────────┴────────────────────────────────────────┐
  │ agent-win (C# / Windows Service)   agent-posix (Python / Linux+macOS)  │
  │  Heartbeat · NetTelemetry · FIM · Behavior · Honeypot · [LiveResp]     │
@@ -34,10 +34,10 @@
 # ۱) استک سرور (Mosquitto + Postgres + Ollama + API)
 docker compose up -d emqx postgres ollama
 docker compose run --rm ollama ollama pull qwen2.5:7b   # یک‌بار
-docker compose up -d divar-server
+docker compose up -d itsentry-server
 
 # ۲) آژان ویندوز روی سیستم کارمند
-cd agent-win && dotnet build && divar.exe  (یا sc create DivarAgent binPath=...)
+cd agent-win && dotnet build && itsentry.exe  (یا sc create itsentry-agent binPath=...)
 # appsettings.json را با آدرس سرور پر کنید
 
 # ۳) آژان لینوکس/مک

@@ -49,13 +49,13 @@ class _Handler(FileSystemEventHandler):
 
 
 def plant_and_watch(cfg: dict, publish) -> None:
-    d = os.path.abspath(cfg.get("honeypot_dir", "/opt/divar/honeypot"))
+    d = os.path.abspath(cfg.get("honeypot_dir", "/opt/itsentry/honeypot"))
     os.makedirs(d, exist_ok=True)
     canaries = _plant(cfg, publish, d)
 
     observer = Observer()
     observer.schedule(_Handler(publish, canaries), d, recursive=False)
     observer.start()
-    print(f"[divar/honeypot] planted {len(canaries)} canaries in {d}")
+    print(f"[itsentry/honeypot] planted {len(canaries)} canaries in {d}")
     while observer.is_alive():
         time.sleep(60)

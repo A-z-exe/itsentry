@@ -4,7 +4,7 @@
   "mqtt_port": 1883,
   "heartbeat_sec": 30,
   "net_sample_sec": 10,
-  "honeypot_dir": "/opt/divar/honeypot",
+  "honeypot_dir": "/opt/itsentry/honeypot",
   "sensitive_paths": ["/opt/repos", "/opt/ci"],
   "panel_policy": [
     {"host": "10.0.0.20", "port": 8443, "url_pattern": "/admin"}

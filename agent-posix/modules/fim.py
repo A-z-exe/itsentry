@@ -55,10 +55,10 @@ def watch(cfg: dict, publish) -> None:
     prefixes = tuple(os.path.abspath(p) for p in paths)
     for p in paths:
         if not os.path.isdir(p):
-            print(f"[divar/fim] path not found, skipping: {p}")
+            print(f"[itsentry/fim] path not found, skipping: {p}")
             continue
         observer.schedule(_Handler(publish, p, prefixes), p, recursive=True)
-        print(f"[divar/fim] watching {p}")
+        print(f"[itsentry/fim] watching {p}")
     observer.start()
     while observer.is_alive():
         time.sleep(60)

@@ -1,6 +1,6 @@
-# سکیمه مشترک رویدادها (Divar Event Schema v1)
+# سکیمه مشترک رویدادها (Itsentry Event Schema v1)
 
-هر رویداد یک JSON است که روی topic `divar/{host_id}/{type}` منتشر می‌شود.
+هر رویداد یک JSON است که روی topic `itsentry/{host_id}/{type}` منتشر می‌شود.
 
 ```jsonc
 {

@@ -1,1 +1,1 @@
-# Divar server package
+# itsentry server package
