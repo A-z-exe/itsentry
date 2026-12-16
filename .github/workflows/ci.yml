@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend (FastAPI)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: manager/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+      - name: Lint (ruff) + format check (black)
+        run: |
+          ruff check app tests
+          black --check app tests
+      - name: Tests (pytest + coverage)
+        run: pytest --cov=app --cov-report=term-missing
+        env:
+          SENTINEL_DATABASE_URL: sqlite:///./ci_test.db
+          SENTINEL_JWT_SECRET: ci-only-not-a-real-secret-0123456789abcdef
+          SENTINEL_AGENT_API_KEY: ci-agent-key
+          SENTINEL_TELEGRAM_DRY_RUN: 'true'
+
+  agent:
+    name: Agent (sentinel_agent)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+      - name: Lint (ruff) + format check (black)
+        run: |
+          ruff check sentinel_agent tests
+          black --check sentinel_agent tests
+      - name: Tests (pytest + coverage)
+        run: pytest --cov=sentinel_agent --cov-report=term-missing
+
+  frontend:
+    name: Frontend (React + Vite)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: manager/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: manager/frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint (ESLint)
+        run: npm run lint
+      - name: Tests (Vitest)
+        run: npm test -- --run
+      - name: Build
+        run: npm run build

@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentinel — چک‌لیست تست کاربر</title>
+<style>
+  :root{
+    --bg:#070d19; --panel:#0f1a2f; --panel-2:#13213b; --border:#1e3052; --border-soft:#172644;
+    --text:#e6edf7; --muted:#8ea3c2; --accent:#3b82f6; --accent-2:#38bdf8;
+    --pass:#22c55e; --fail:#ef4444; --partial:#f59e0b; --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; color:var(--text); font-size:15px; line-height:1.75; min-height:100vh;
+    font-family:"Vazirmatn","Segoe UI",Tahoma,"Iranian Sans",sans-serif;
+    background:
+      radial-gradient(1100px 500px at 85% -10%,rgba(56,189,248,.12),transparent 60%),
+      radial-gradient(900px 500px at 10% 0%,rgba(59,130,246,.12),transparent 60%),var(--bg);
+  }
+  .wrap{max-width:1120px;margin:0 auto;padding:0 20px 90px}
+  .topbar{position:sticky;top:0;z-index:20;background:rgba(7,13,25,.86);backdrop-filter:blur(12px);border-bottom:1px solid var(--border-soft)}
+  .topbar-inner{max-width:1120px;margin:0 auto;padding:12px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:800}
+  .brand .logo{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#04101f;font-size:18px;box-shadow:0 6px 18px rgba(56,189,248,.35)}
+  .brand small{display:block;color:var(--muted);font-weight:500;font-size:12px;line-height:1.4}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;border:1px solid var(--border);background:var(--panel);color:var(--muted);font-size:12px}
+  .pill .dot{width:8px;height:8px;border-radius:50%;background:var(--pass);box-shadow:0 0 8px var(--pass)}
+  .hero{margin-top:26px;background:linear-gradient(180deg,rgba(19,33,59,.95),rgba(15,26,47,.95));border:1px solid var(--border);border-radius:18px;padding:22px;box-shadow:0 18px 44px rgba(0,0,0,.35)}
+  .hero h1{margin:0 0 4px;font-size:22px}
+  .hero p.sub{margin:0 0 18px;color:var(--muted);font-size:13px}
+  .progress-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:8px;font-size:13px;color:var(--muted)}
+  .progress-head strong{color:var(--text);font-size:15px}
+  .progress-track{height:12px;border-radius:999px;background:#0a1426;border:1px solid var(--border-soft);overflow:hidden}
+  .progress-fill{height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,var(--accent),var(--accent-2));transition:width .35s ease;box-shadow:0 0 14px rgba(56,189,248,.45)}
+  .stats{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 16px}
+  .stat{flex:1 1 110px;background:var(--panel-2);border:1px solid var(--border-soft);border-radius:10px;padding:8px 12px;text-align:center}
+  .stat b{display:block;font-size:19px;line-height:1.3}
+  .stat span{font-size:12px;color:var(--muted)}
+  .stat.pass b{color:var(--pass)} .stat.fail b{color:var(--fail)} .stat.partial b{color:var(--partial)}
+  .toolbar{display:flex;gap:8px;flex-wrap:wrap}
+  button,.file-btn{font:inherit;font-size:13px;font-weight:600;color:var(--text);background:var(--panel-2);border:1px solid var(--border);border-radius:10px;padding:8px 14px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:transform .1s,border-color .15s,background .15s}
+  button:hover,.file-btn:hover{border-color:var(--accent);background:#17294a}
+  button:active,.file-btn:active{transform:translateY(1px)}
+  button.primary{background:linear-gradient(135deg,var(--accent),#2563eb);border-color:transparent;color:#fff}
+  button.primary:hover{filter:brightness(1.1);background:linear-gradient(135deg,var(--accent),#2563eb)}
+  button.danger{border-color:#5b2330;color:#fca5a5}
+  button.danger:hover{background:#2a121a;border-color:var(--fail)}
+  .nav{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0 4px}
+  .nav a{font-size:12.5px;color:var(--muted);text-decoration:none;border:1px solid var(--border-soft);background:var(--panel);padding:5px 12px;border-radius:999px}
+  .nav a:hover{color:var(--text);border-color:var(--accent)}
+  .phase{margin-top:26px;border:1px solid var(--border);border-radius:18px;background:rgba(15,26,47,.75);overflow:hidden;scroll-margin-top:84px}
+  .phase-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;background:linear-gradient(90deg,rgba(19,33,59,.95),rgba(15,26,47,.6));border-bottom:1px solid var(--border-soft);flex-wrap:wrap}
+  .phase-title{display:flex;align-items:center;gap:10px;font-weight:800;font-size:16px}
+  .phase-code{font-size:12px;padding:2px 10px;border-radius:999px;background:var(--panel-2);border:1px solid var(--border);color:var(--accent-2)}
+  .phase-desc{color:var(--muted);font-size:12.5px}
+  .phase-progress{min-width:170px;flex:0 1 220px}
+  .phase-progress .bar{height:7px;border-radius:999px;background:#0a1426;overflow:hidden;border:1px solid var(--border-soft)}
+  .phase-progress .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent-2));transition:width .3s}
+  .phase-progress .lbl{font-size:12px;color:var(--muted);margin-bottom:4px;display:flex;justify-content:space-between}
+  .items{padding:6px 16px 14px}
+  .item{border-bottom:1px solid var(--border-soft);padding:14px 4px 14px 0}
+  .item:last-child{border-bottom:0}
+  .item-top{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+  .item-title{font-weight:600;flex:1 1 260px}
+  .item-title .idx{color:var(--muted);font-size:12px;margin-inline-end:6px;font-variant-numeric:tabular-nums}
+  .seg{display:inline-flex;background:#0a1426;border:1px solid var(--border);border-radius:10px;padding:3px;gap:2px}
+  .seg button{background:transparent;border:0;border-radius:7px;padding:4px 11px;font-size:12px;font-weight:600;color:var(--muted)}
+  .seg button:hover{background:var(--panel-2);color:var(--text);border:0}
+  .seg button[aria-pressed="true"][data-status="pass"]{background:rgba(34,197,94,.16);color:#86efac;box-shadow:inset 0 0 0 1px rgba(34,197,94,.45)}
+  .seg button[aria-pressed="true"][data-status="fail"]{background:rgba(239,68,68,.16);color:#fca5a5;box-shadow:inset 0 0 0 1px rgba(239,68,68,.45)}
+  .seg button[aria-pressed="true"][data-status="partial"]{background:rgba(245,158,11,.16);color:#fcd34d;box-shadow:inset 0 0 0 1px rgba(245,158,11,.45)}
+  .detail{display:grid;grid-template-columns:1fr 165px;gap:10px;margin-top:10px}
+  textarea{width:100%;min-height:44px;resize:vertical;background:#0a1426;color:var(--text);border:1px solid var(--border-soft);border-radius:10px;padding:8px 10px;font:inherit;font-size:13px}
+  textarea:focus,input:focus{outline:2px solid rgba(59,130,246,.45);outline-offset:1px;border-color:var(--accent)}
+  textarea::placeholder{color:#5d7395}
+  input[type="date"]{background:#0a1426;color:var(--text);border:1px solid var(--border-soft);border-radius:10px;padding:8px 10px;font:inherit;font-size:13px;width:100%;color-scheme:dark}
+  .item[data-state="pass"] .item-title{color:#bbf7d0}
+  .item[data-state="fail"] .item-title{color:#fecaca}
+  .item[data-state="partial"] .item-title{color:#fde68a}
+  .footer{margin-top:34px;color:var(--muted);font-size:12px;text-align:center}
+  #toast{position:fixed;bottom:22px;left:22px;z-index:50;background:#0f1f38;border:1px solid var(--accent);color:var(--text);padding:9px 16px;border-radius:10px;font-size:13px;opacity:0;transform:translateY(10px);transition:.25s;pointer-events:none;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+  #toast.show{opacity:1;transform:none}
+  @media(max-width:640px){.detail{grid-template-columns:1fr}.hero{padding:16px}.topbar-inner{padding:10px 14px}.wrap{padding:0 12px 70px}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="logo">🛡️</div>
+      <div>Sentinel — چک‌لیست تست کاربر<small>EDR + SIEM + Honeypot · نسخه ۱٫۰ · مخزن itsentry</small></div>
+    </div>
+    <span class="pill"><span class="dot"></span><span id="savedAt">ذخیره خودکار فعال است</span></span>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <h1>چک‌لیست تست و پذیرش فازها</h1>
+    <p class="sub">هر آیتم را تست کنید و یکی از وضعیت‌های <b>Pass / Fail / Partial</b> را انتخاب کنید. توضیحات و تاریخ تست را وارد کنید؛ همه‌چیز به‌صورت خودکار در مرورگر (<code>localStorage</code>) ذخیره می‌شود.</p>
+    <div class="progress-head">
+      <span>پیشرفت کلی تست</span>
+      <strong id="overallText">۰٪ — ۰ از ۵۸ آیتم</strong>
+    </div>
+    <div class="progress-track"><div class="progress-fill" id="overallFill"></div></div>
+    <div class="stats" id="stats">
+      <div class="stat pass"><b id="statPass">۰</b><span>Pass</span></div>
+      <div class="stat fail"><b id="statFail">۰</b><span>Fail</span></div>
+      <div class="stat partial"><b id="statPartial">۰</b><span>Partial</span></div>
+      <div class="stat"><b id="statNone">۵۸</b><span>تست‌نشده</span></div>
+    </div>
+    <div class="toolbar">
+      <button class="primary" id="btnSaveJson" type="button">💾 ذخیره خروجی JSON</button>
+      <button id="btnSaveHtml" type="button">📄 ذخیره گزارش HTML</button>
+      <label class="file-btn">📂 بارگذاری از فایل<input type="file" id="fileInput" accept=".json,application/json" hidden></label>
+      <button class="danger" id="btnReset" type="button">♻️ پاک‌کردن همه</button>
+    </div>
+  </section>
+
+  <nav class="nav" id="nav" aria-label="فازها"></nav>
+  <div id="phases"></div>
+
+  <p class="footer">Sentinel Test Checklist v1 · کلید ذخیره‌سازی: <code>sentinel_test_checklist_v1</code> · خروجی JSON قابل بارگذاری مجدد است.</p>
+</main>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+(() => {
+  'use strict';
+
+  const STORAGE_KEY = 'sentinel_test_checklist_v1';
+  const PHASES = [
+    {
+      id: 'phase0', code: 'فاز ۰', title: 'Bootstrap', desc: 'اسکلت پروژه، بکاپ، مستندات و گیت',
+      items: [
+        { id: 'p0-1', title: 'ساختار پوشه‌ها (docs، agent، manager/backend، manager/frontend، scripts، .github)' },
+        { id: 'p0-2', title: 'Git repo + GitHub push (شاخه main و remote origin)' },
+        { id: 'p0-3', title: 'PROGRESS.md شامل تمام آیتم‌های فاز ۰ تا ۵' },
+        { id: 'p0-4', title: 'TEST_CHECKLIST.html کامل، RTL، ذخیره خودکار و خروجی JSON/HTML' },
+        { id: 'p0-5', title: 'scripts/backup.sh و backup.ps1 ساخته و با تست واقعی تأیید شدند' },
+        { id: 'p0-6', title: '.gitignore کامل (Python، Node، .NET، secrets، backups)' },
+        { id: 'p0-7', title: 'README.md اولیه + CHANGELOG.md + docs/ + .env.example' }
+      ]
+    },
+    {
+      id: 'phase1', code: 'فاز ۱', title: 'MVP', desc: 'Agent پایه + API + Dashboard + اعلان تلگرام',
+      items: [
+        { id: 'p1-1', title: 'Agent heartbeat به Manager (POST /api/v1/agents/heartbeat)' },
+        { id: 'p1-2', title: 'ارسال event از Agent (POST /api/v1/agents/events)' },
+        { id: 'p1-3', title: 'ذخیره‌سازی در PostgreSQL (SQLAlchemy + Alembic migration)' },
+        { id: 'p1-4', title: 'ارسال هشدار تلگرام توسط Alert Engine (با dry-run و تست)' },
+        { id: 'p1-5', title: 'Dashboard: لیست Agentها و وضعیت آنلاین/آفلاین' },
+        { id: 'p1-6', title: 'Dashboard: صفحه Events با جدول و فیلتر (host، type، severity)' },
+        { id: 'p1-7', title: 'Login با JWT و محافظت از مسیرهای Dashboard' },
+        { id: 'p1-8', title: 'docker-compose up: postgres، redis، backend، frontend' },
+        { id: 'p1-9', title: 'تست end-to-end: Agent → Manager → هشدار تلگرام (dry-run)' },
+        { id: 'p1-10', title: 'تست‌های pytest برای API (auth، heartbeat، events، alerts)' }
+      ]
+    },
+    {
+      id: 'phase2', code: 'فاز ۲', title: 'Detection', desc: 'قوانین تشخیص + Honeypot + File Integrity',
+      items: [
+        { id: 'p2-1', title: 'File Integrity Monitor کار کند (watchdog + sha256)' },
+        { id: 'p2-2', title: 'Honeypot روی پورت‌های جعلی (22, 23, 445, 3389) لاگ ثبت کند' },
+        { id: 'p2-3', title: 'Rule Engine قابل تنظیم با YAML/JSON + API مدیریت قوانین' },
+        { id: 'p2-4', title: 'تشخیص port scan (بیش از ۱۰ پورت در ۵ ثانیه)' },
+        { id: 'p2-5', title: 'تشخیص process مشکوک' },
+        { id: 'p2-6', title: 'تشخیص تغییر فایل حساس (file tampering)' },
+        { id: 'p2-7', title: 'Dashboard: صفحه Rules با CRUD' },
+        { id: 'p2-8', title: 'Dashboard: صفحه Alerts با سطح‌بندی (زرد/نارنجی/قرمز) و نمودار تایم‌لاین' },
+        { id: 'p2-9', title: 'تست‌های واحد Rule Engine' },
+        { id: 'p2-10', title: 'تست end-to-end سناریوی کاتالوگ: فایل مشکوک → port scan → هشدار' }
+      ]
+    },
+    {
+      id: 'phase3', code: 'فاز ۳', title: 'AI', desc: 'دستیار هوشمند + تشخیص ناهنجاری',
+      items: [
+        { id: 'p3-1', title: 'اتصال به LLM (OpenAI یا Ollama) با پیکربندی امن' },
+        { id: 'p3-2', title: 'خلاصه خودکار حادثه (summarize_incident)' },
+        { id: 'p3-3', title: 'گزارش روزانه خودکار (daily_report)' },
+        { id: 'p3-4', title: 'Anomaly Detection روی ترافیک (Isolation Forest یا Z-score)' },
+        { id: 'p3-5', title: 'Dashboard: صفحه AI Chat دستیار' },
+        { id: 'p3-6', title: 'Dashboard: صفحه Incident Summary' },
+        { id: 'p3-7', title: 'تست AI با mock و تست Anomaly با داده مصنوعی' },
+        { id: 'p3-8', title: 'مستندسازی API هوش مصنوعی' }
+      ]
+    },
+    {
+      id: 'phase4', code: 'فاز ۴', title: 'Response', desc: 'کنترل از راه دور + Quarantine + Playbook',
+      items: [
+        { id: 'p4-1', title: 'Remote Kill Process' },
+        { id: 'p4-2', title: 'Network Isolation' },
+        { id: 'p4-3', title: 'Screen Capture از راه دور' },
+        { id: 'p4-4', title: 'Quarantine خودکار (قطع شبکه + بستن پروسه مشکوک)' },
+        { id: 'p4-5', title: 'Playbook Engine (SOAR سبک با YAML)' },
+        { id: 'p4-6', title: 'WebSocket برای دستورات real-time' },
+        { id: 'p4-7', title: 'Audit Log برای تمام اقدامات مدیران' },
+        { id: 'p4-8', title: 'تأیید دو مرحله‌ای برای اقدامات حساس' },
+        { id: 'p4-9', title: 'تست Remote Actions' },
+        { id: 'p4-10', title: 'تست Playbook' },
+        { id: 'p4-11', title: 'مستندات امنیتی و ملاحظات حقوقی' }
+      ]
+    },
+    {
+      id: 'phase5', code: 'فاز ۵', title: 'Advanced', desc: 'Threat Intel + YARA + SOAR + Compliance',
+      items: [
+        { id: 'p5-1', title: 'Threat Intel Feed (AbuseIPDB / VirusTotal)' },
+        { id: 'p5-2', title: 'YARA Scanner (روی فایل‌های دانلودی)' },
+        { id: 'p5-3', title: 'MITRE ATT&CK Mapping' },
+        { id: 'p5-4', title: 'Compliance Reports (ISO 27001 / GDPR) → PDF' },
+        { id: 'p5-5', title: 'RBAC کامل' },
+        { id: 'p5-6', title: 'Multi-Tenant' },
+        { id: 'p5-7', title: 'USB / Device Control' },
+        { id: 'p5-8', title: 'DLP (تشخیص خروج داده حساس)' },
+        { id: 'p5-9', title: 'DNS Monitoring' },
+        { id: 'p5-10', title: 'تست همه قابلیت‌ها' },
+        { id: 'p5-11', title: 'مستندات نهایی' },
+        { id: 'p5-12', title: 'Release v1.0.0' }
+      ]
+    }
+  ];
+
+  const ALL_ITEMS = PHASES.flatMap((p) => p.items.map((it) => ({ id: it.id, phaseId: p.id })));
+  const TOTAL = ALL_ITEMS.length;
+  const STATUS_LABELS = { pass: 'Pass', fail: 'Fail', partial: 'Partial' };
+  const $ = (id) => document.getElementById(id);
+  const fa = (n) => Number(n).toLocaleString('fa-IR', { useGrouping: false });
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  let state = {};
+
+  function today() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  function sanitizeEntry(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    if (raw.status === 'pass' || raw.status === 'fail' || raw.status === 'partial') out.status = raw.status;
+    if (typeof raw.note === 'string' && raw.note.trim() !== '') out.note = raw.note;
+    if (typeof raw.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.date)) out.date = raw.date;
+    return out;
+  }
+
+  function loadState() {
+    const next = {};
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return next;
+      const data = JSON.parse(raw);
+      if (data && typeof data.items === 'object' && data.items) {
+        for (const it of ALL_ITEMS) {
+          const e = sanitizeEntry(data.items[it.id]);
+          if (e.status || e.note || e.date) next[it.id] = e;
+        }
+      }
+    } catch (err) {
+      console.warn('Sentinel checklist: could not read localStorage', err);
+    }
+    return next;
+  }
+
+  function persist() {
+    state = Object.fromEntries(Object.entries(state).filter(([, v]) => v && (v.status || v.note || v.date)));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, savedAt: new Date().toISOString(), items: state }));
+      $('savedAt').textContent = 'ذخیره خودکار: ' + new Date().toLocaleTimeString('fa-IR');
+    } catch (err) {
+      console.warn('Sentinel checklist: could not write localStorage', err);
+      $('savedAt').textContent = '⚠️ ذخیره خودکار ممکن نیست (حالت خصوصی؟)';
+    }
+  }
+
+  let toastTimer = null;
+  function toast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+  }
+  function buildPhases() {
+    const nav = $('nav');
+    const host = $('phases');
+    PHASES.forEach((phase) => {
+      const link = document.createElement('a');
+      link.href = '#' + phase.id;
+      link.textContent = phase.code + ' · ' + phase.title;
+      nav.appendChild(link);
+
+      const section = document.createElement('section');
+      section.className = 'phase';
+      section.id = phase.id;
+      section.innerHTML =
+        '<div class="phase-head"><div><div class="phase-title"><span class="phase-code">' + esc(phase.code) + '</span><span>' + esc(phase.title) + '</span></div>' +
+        '<div class="phase-desc">' + esc(phase.desc) + '</div></div>' +
+        '<div class="phase-progress" data-phase="' + phase.id + '"><div class="lbl"><span>پیشرفت فاز</span><span class="phase-count"></span></div>' +
+        '<div class="bar"><i></i></div></div></div><div class="items"></div>';
+
+      const itemsBox = section.querySelector('.items');
+      phase.items.forEach((it, idx) => {
+        const item = document.createElement('div');
+        item.className = 'item';
+        item.dataset.id = it.id;
+        item.dataset.state = 'none';
+        const seg = ['pass', 'fail', 'partial'].map((st) =>
+          '<button type="button" class="seg-btn" data-status="' + st + '" aria-pressed="false">' + STATUS_LABELS[st] + '</button>'
+        ).join('');
+        item.innerHTML =
+          '<div class="item-top"><div class="item-title"><span class="idx">' + fa(idx + 1) + '.</span>' + esc(it.title) + '</div>' +
+          '<div class="seg" role="group" aria-label="وضعیت تست">' + seg + '</div></div>' +
+          '<div class="detail"><textarea data-field="note" rows="1" placeholder="توضیح تست: مشکل، پیشنهاد، وضعیت..."></textarea>' +
+          '<input type="date" data-field="date" aria-label="تاریخ تست"></div>';
+        itemsBox.appendChild(item);
+      });
+      host.appendChild(section);
+    });
+  }
+
+  function syncItem(id) {
+    const item = document.querySelector('.item[data-id="' + id + '"]');
+    if (!item) return;
+    const e = state[id] || {};
+    item.dataset.state = e.status || 'none';
+    item.querySelectorAll('.seg-btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.status === (e.status || ''))));
+    const note = item.querySelector('[data-field="note"]');
+    if (note && document.activeElement !== note) note.value = e.note || '';
+    const date = item.querySelector('[data-field="date"]');
+    if (date && document.activeElement !== date) date.value = e.date || '';
+  }
+
+  function syncAll() {
+    ALL_ITEMS.forEach((it) => syncItem(it.id));
+    renderProgress();
+  }
+
+  function setStatus(id, status) {
+    const cur = Object.assign({}, state[id] || {});
+    if (cur.status === status) {
+      delete cur.status;
+    } else {
+      cur.status = status;
+      if (!cur.date) cur.date = today();
+    }
+    state[id] = cur;
+    syncItem(id);
+    persist();
+  }
+
+  function counts() {
+    const c = { pass: 0, fail: 0, partial: 0, tested: 0, total: TOTAL, percent: 0 };
+    ALL_ITEMS.forEach((it) => {
+      const s = state[it.id] && state[it.id].status;
+      if (s === 'pass') c.pass++;
+      else if (s === 'fail') c.fail++;
+      else if (s === 'partial') c.partial++;
+    });
+    c.tested = c.pass + c.fail + c.partial;
+    c.percent = Math.round(((c.pass + c.partial * 0.5) / TOTAL) * 100);
+    return c;
+  }
+
+  function renderProgress() {
+    const c = counts();
+    $('overallFill').style.width = c.percent + '%';
+    $('overallText').textContent = fa(c.percent) + '٪ — ' + fa(c.tested) + ' از ' + fa(TOTAL) + ' آیتم';
+    $('statPass').textContent = fa(c.pass);
+    $('statFail').textContent = fa(c.fail);
+    $('statPartial').textContent = fa(c.partial);
+    $('statNone').textContent = fa(TOTAL - c.tested);
+
+    PHASES.forEach((phase) => {
+      let tested = 0;
+      let score = 0;
+      phase.items.forEach((it) => {
+        const s = state[it.id] && state[it.id].status;
+        if (s) { tested++; score += s === 'pass' ? 1 : s === 'partial' ? 0.5 : 0; }
+      });
+      const box = document.querySelector('.phase-progress[data-phase="' + phase.id + '"]');
+      if (!box) return;
+      box.querySelector('.phase-count').textContent = fa(tested) + '/' + fa(phase.items.length) + ' تست‌شده';
+      box.querySelector('.bar i').style.width = Math.round((score / phase.items.length) * 100) + '%';
+    });
+  }
+
+  function download(filename, content, mime) {
+    const blob = new Blob([content], { type: mime + ';charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  function stamp() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return '' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  }
+
+  function exportPayload() {
+    const c = counts();
+    return {
+      project: 'Sentinel',
+      checklistVersion: 1,
+      exportedAt: new Date().toISOString(),
+      overall: c,
+      phases: PHASES.map((p) => ({
+        id: p.id,
+        title: p.title,
+        items: p.items.map((it) => {
+          const e = state[it.id] || {};
+          return { id: it.id, title: it.title, status: e.status || 'untested', note: e.note || '', date: e.date || '' };
+        })
+      })),
+      items: state
+    };
+  }
+
+  function exportJson() {
+    download('sentinel_test_checklist_' + stamp() + '.json', JSON.stringify(exportPayload(), null, 2), 'application/json');
+    toast('✅ خروجی JSON دانلود شد');
+  }
+
+  function exportHtml() {
+    const c = counts();
+    const rows = PHASES.map((p) => {
+      const body = p.items.map((it) => {
+        const e = state[it.id] || {};
+        const st = e.status || 'untested';
+        return '<tr><td>' + esc(it.title) + '</td><td><span class="badge ' + st + '">' + (STATUS_LABELS[st] || 'تست‌نشده') + '</span></td>' +
+          '<td class="note">' + (e.note ? esc(e.note).replace(/\n/g, '<br>') : '—') + '</td><td dir="ltr">' + (e.date ? esc(e.date) : '—') + '</td></tr>';
+      }).join('');
+      return '<h2>' + esc(p.code) + ' — ' + esc(p.title) + ' <small>' + esc(p.desc) + '</small></h2>' +
+        '<table><thead><tr><th>آیتم تست</th><th>وضعیت</th><th>توضیح</th><th>تاریخ</th></tr></thead><tbody>' + body + '</tbody></table>';
+    }).join('');
+    const html = '<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>Sentinel Test Report</title><style>' +
+      'body{font-family:Tahoma,"Segoe UI",sans-serif;background:#0b1220;color:#e6edf7;padding:24px;line-height:1.8}' +
+      'h1{margin:0 0 6px} h2{margin:28px 0 8px;font-size:17px;color:#7dd3fc} h2 small{color:#8ea3c2;font-weight:400;font-size:12px}' +
+      '.summary{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0 8px}.summary span{background:#13213b;border:1px solid #1e3052;border-radius:8px;padding:6px 12px}' +
+      'table{width:100%;border-collapse:collapse;background:#0f1a2f;border:1px solid #1e3052;border-radius:10px;overflow:hidden;font-size:13px}' +
+      'th,td{padding:8px 10px;border-bottom:1px solid #172644;text-align:right;vertical-align:top} th{background:#13213b;color:#8ea3c2;font-weight:600}' +
+      'td.note{max-width:420px;color:#c9d6ea}.badge{padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}' +
+      '.badge.pass{background:rgba(34,197,94,.18);color:#86efac}.badge.fail{background:rgba(239,68,68,.18);color:#fca5a5}' +
+      '.badge.partial{background:rgba(245,158,11,.18);color:#fcd34d}.badge.untested{background:#13213b;color:#8ea3c2}' +
+      '@media print{body{background:#fff;color:#111}table{background:#fff;border-color:#ccc}th{background:#eee;color:#333}td.note{color:#222}h2{color:#0b5cad}}' +
+      '</style></head><body><h1>🛡️ Sentinel — گزارش تست کاربر</h1>' +
+      '<div>تاریخ خروجی: ' + esc(new Date().toLocaleString('fa-IR')) + '</div>' +
+      '<div class="summary"><span>پیشرفت: <b>' + fa(c.percent) + '٪</b></span><span>Pass: ' + fa(c.pass) + '</span><span>Fail: ' + fa(c.fail) + '</span>' +
+      '<span>Partial: ' + fa(c.partial) + '</span><span>تست‌نشده: ' + fa(TOTAL - c.tested) + '</span></div>' + rows + '</body></html>';
+    download('sentinel_test_report_' + stamp() + '.html', html, 'text/html');
+    toast('✅ گزارش HTML دانلود شد');
+  }
+
+  function importFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(String(reader.result));
+        if (!data || typeof data !== 'object' || !data.items || typeof data.items !== 'object') {
+          throw new Error('ساختار فایل معتبر نیست (کلید items پیدا نشد)');
+        }
+        const imported = {};
+        ALL_ITEMS.forEach((it) => {
+          const e = sanitizeEntry(data.items[it.id]);
+          if (e.status || e.note || e.date) imported[it.id] = e;
+        });
+        state = imported;
+        syncAll();
+        persist();
+        const restored = Object.keys(imported).length;
+        toast(restored ? '✅ چک‌لیست بارگذاری شد (' + fa(restored) + ' آیتم)' : 'فایل معتبر بود ولی آیتم پرشده‌ای نداشت');
+      } catch (err) {
+        toast('❌ خطا در بارگذاری: ' + err.message);
+      }
+    };
+    reader.onerror = () => toast('❌ خواندن فایل ناموفق بود');
+    reader.readAsText(file, 'utf-8');
+  }
+
+  /* ---------- events ---------- */
+  $('phases').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.seg-btn');
+    if (!btn) return;
+    const item = btn.closest('.item');
+    if (item) setStatus(item.dataset.id, btn.dataset.status);
+  });
+
+  $('phases').addEventListener('input', (ev) => {
+    const target = ev.target;
+    const field = target.dataset && target.dataset.field;
+    if (!field) return;
+    const item = target.closest('.item');
+    if (!item) return;
+    const id = item.dataset.id;
+    const cur = Object.assign({}, state[id] || {});
+    if (field === 'note') {
+      if (target.value.trim() === '') delete cur.note; else cur.note = target.value;
+    } else if (field === 'date') {
+      if (!target.value) delete cur.date; else cur.date = target.value;
+    }
+    state[id] = cur;
+    persist();
+  });
+
+  $('btnSaveJson').addEventListener('click', exportJson);
+  $('btnSaveHtml').addEventListener('click', exportHtml);
+
+  $('fileInput').addEventListener('change', (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    if (file) importFile(file);
+    ev.target.value = '';
+  });
+
+  $('btnReset').addEventListener('click', () => {
+    if (!window.confirm('همه وضعیت‌ها، توضیحات و تاریخ‌های ثبت‌شده پاک شوند؟')) return;
+    state = {};
+    try { localStorage.removeItem(STORAGE_KEY); } catch (err) { console.warn(err); }
+    syncAll();
+    $('savedAt').textContent = 'ذخیره خودکار فعال است';
+    toast('♻️ چک‌لیست پاک شد');
+  });
+
+  /* ---------- init ---------- */
+  buildPhases();
+  const hadSaved = (() => { try { return !!localStorage.getItem(STORAGE_KEY); } catch (err) { return false; } })();
+  state = loadState();
+  syncAll();
+  if (hadSaved) $('savedAt').textContent = 'بازیابی از حافظه مرورگر';
+})();
+</script>
+</body>
+</html>
