@@ -4,7 +4,15 @@ import { vi } from 'vitest';
 import { App } from '../App';
 import { AuthProvider } from '../context/AuthContext';
 import { TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../lib/api';
-import type { Agent, AgentDetail, AlertItem, EventItem, StatsOverview, User } from '../types';
+import type {
+  Agent,
+  AgentDetail,
+  AlertItem,
+  EventItem,
+  RuleItem,
+  StatsOverview,
+  User,
+} from '../types';
 
 export const testUser: User = {
   id: 1,
@@ -122,6 +130,68 @@ export const sampleAlert: AlertItem = {
   acknowledged: false,
   acknowledged_at: null,
   notification_status: 'dry_run',
+};
+
+export const sampleRule: RuleItem = {
+  id: 'sensitive-file-change',
+  name: 'تغییر فایل حساس',
+  description: 'تغییر در فایل‌های حساس سیستم',
+  enabled: true,
+  event_type: 'fim.event',
+  category: 'SENSITIVE_FILE_CHANGE',
+  severity: 'critical',
+  kind: 'match',
+  priority: 30,
+  is_builtin: true,
+  conditions: [{ field: 'sensitive', operator: 'equals', value: true, case_sensitive: false }],
+  definition: {
+    id: 'sensitive-file-change',
+    name: 'تغییر فایل حساس',
+    description: 'تغییر در فایل‌های حساس سیستم',
+    enabled: true,
+    event_type: 'fim.event',
+    category: 'SENSITIVE_FILE_CHANGE',
+    severity: 'critical',
+    kind: 'match',
+    priority: 30,
+    conditions: [{ field: 'sensitive', operator: 'equals', value: true, case_sensitive: false }],
+  },
+  created_at: '2026-12-16T08:00:00Z',
+  updated_at: '2026-12-16T08:00:00Z',
+};
+
+export const sampleThresholdRule: RuleItem = {
+  id: 'port-scan',
+  name: 'اسکن پورت',
+  description: 'بیش از ۱۰ پورت متمایز در ۵ ثانیه',
+  enabled: true,
+  event_type: 'network.connection',
+  category: 'PORT_SCAN',
+  severity: 'high',
+  kind: 'threshold',
+  priority: 25,
+  is_builtin: true,
+  conditions: [],
+  definition: {
+    id: 'port-scan',
+    name: 'اسکن پورت',
+    description: 'بیش از ۱۰ پورت متمایز در ۵ ثانیه',
+    enabled: true,
+    event_type: 'network.connection',
+    category: 'PORT_SCAN',
+    severity: 'high',
+    kind: 'threshold',
+    priority: 25,
+    conditions: [],
+    aggregate: 'distinct',
+    field: 'port',
+    group_by: 'source_ip',
+    operator: 'gt',
+    threshold: 10,
+    window_sec: 5,
+  },
+  created_at: '2026-12-16T08:00:00Z',
+  updated_at: '2026-12-16T08:00:00Z',
 };
 
 export const sampleAgentDetail: AgentDetail = {

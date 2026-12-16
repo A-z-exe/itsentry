@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { to: '/agents', label: 'Agentها', end: false },
   { to: '/events', label: 'رویدادها', end: false },
   { to: '/alerts', label: 'هشدارها', end: false },
+  { to: '/rules', label: 'قوانین', end: false },
 ];
 
 function ShieldIcon() {
