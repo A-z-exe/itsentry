@@ -73,6 +73,8 @@ jobs:
         run: npm ci
       - name: Lint (ESLint)
         run: npm run lint
+      - name: Format check (Prettier)
+        run: npm run format:check
       - name: Tests (Vitest)
         run: npm test -- --run
       - name: Build
