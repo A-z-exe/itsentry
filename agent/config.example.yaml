@@ -1,0 +1,37 @@
+# Sentinel Agent configuration (copy to config.yaml and adjust).
+# Environment variables override values here:
+#   SENTINEL_MANAGER_URL, SENTINEL_AGENT_API_KEY, SENTINEL_HOST_ID,
+#   SENTINEL_VERIFY_TLS, SENTINEL_LOG_LEVEL, SENTINEL_HEARTBEAT_INTERVAL_SEC
+
+manager_url: "http://localhost:8000"
+api_key: "change-me-agent-api-key"
+# host_id defaults to a sanitized form of this machine's hostname
+# host_id: "PC-ENG-07"
+
+heartbeat_interval_sec: 30
+network_interval_sec: 15
+process_interval_sec: 20
+
+batch_size: 20
+flush_interval_sec: 3
+request_timeout_sec: 10
+token_refresh_margin_sec: 300
+
+suspicious_processes:
+  - powershell.exe
+  - powershell
+  - mshta.exe
+  - certutil.exe
+  - wscript.exe
+  - cscript.exe
+  - nc.exe
+  - ncat
+  - mimikatz.exe
+
+# Transport security
+verify_tls: true
+# ca_cert: "/etc/sentinel/ca.pem"
+# client_cert: "/etc/sentinel/agent.crt"
+# client_key: "/etc/sentinel/agent.key"
+
+log_level: "INFO"
