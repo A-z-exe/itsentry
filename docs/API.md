@@ -9,6 +9,10 @@
 | کاربر (Dashboard) | `Authorization: Bearer <user JWT>` | از `POST /api/v1/auth/login`؛ `scope: "user"` |
 | Agent | `X-Agent-Key: <SENTINEL_AGENT_API_KEY>` یا `Authorization: Bearer <agent JWT>` | توکن Agent از `POST /api/v1/agents/token`؛ `scope: "agent"` و محدود به `host_id` |
 
+- توکن کاربر فقط روی مسیرهای کاربر (🔒) پذیرفته می‌شود و توکن Agent فقط روی مسیرهای ingest (heartbeat/events). استفاده از توکن Agent روی مسیر کاربر یا برعکس با `401` رد می‌شود.
+- در حالت توکن Agent اگر `host_id` درخواست با `host_id` داخل توکن متفاوت باشد پاسخ `403` است.
+- ارسال رویداد برای Agentی که هنوز heartbeat نداده است (در حالت توکن Agent) `404` برمی‌گرداند؛ ابتدا heartbeat بفرستید.
+
 ### `POST /api/v1/auth/login`
 ورودی JSON:
 ```json
@@ -20,7 +24,7 @@
   "access_token": "<jwt>",
   "token_type": "bearer",
   "expires_in": 3600,
-  "user": { "id": 1, "username": "admin", "role": "admin" }
+  "user": { "id": 1, "username": "admin", "role": "admin", "is_active": true }
 }
 ```
 خطاها: `401` اطلاعات ورود نادرست / کاربر غیرفعال · `422` ورودی نامعتبر.
@@ -32,7 +36,7 @@
 ### `POST /api/v1/agents/token`
 ورودی: `{ "host_id": "PC-ENG-07", "api_key": "<SENTINEL_AGENT_API_KEY>" }`
 پاسخ: `{ "access_token": "<agent jwt>", "token_type": "bearer", "expires_in": 3600 }`
-خطا: `401` کلید نامعتبر.
+توکن کوتاه‌عمر و مقید به `host_id` است (`scope: "agent"`, claim `host_id`). خطا: `401` کلید نامعتبر، `422` ورودی نامعتبر (`host_id` باید الگوی `HostId` را داشته باشد).
 
 ## Agent ingest
 
@@ -53,7 +57,8 @@
 ```json
 { "ok": true, "host_id": "PC-ENG-07", "server_time": "2026-12-16T09:41:22+00:00", "next_heartbeat_sec": 30 }
 ```
-Agent جدید در `agents` ساخته (upsert) و `last_seen`/`is_online=true` به‌روزرسانی می‌شود. Agent بعد از `SENTINEL_HEARTBEAT_TIMEOUT_SEC` بدون heartbeat «آفلاین» محسوب می‌شود (هم محاسبه lazily در پاسخ Agentها و هم sweeper پس‌زمینه).
+فیلد اختیاری `user` (نام کاربر فعال سیستم) هم پذیرفته می‌شود. `next_heartbeat_sec` برابر `SENTINEL_HEARTBEAT_TIMEOUT_SEC // 4` است (پیش‌فرض ۳۰ ثانیه).
+Agent جدید در `agents` ساخته (upsert) و `last_seen`/`is_online=true` به‌روزرسانی می‌شود. Agent بعد از `SENTINEL_HEARTBEAT_TIMEOUT_SEC` بدون heartbeat «آفلاین» محسوب می‌شود (هم محاسبه lazily در پاسخ Agentها و هم sweeper پس‌زمینه هر `SENTINEL_SWEEPER_INTERVAL_SEC`).
 
 ### `POST /api/v1/agents/events` (Agent)
 ```json
@@ -84,6 +89,7 @@ Agent جدید در `agents` ساخته (upsert) و `last_seen`/`is_online=true`
 { "accepted": 2, "alerts_created": [ { "id": "ALT-20261216-A1B2C3", "category": "TRAFFIC_SPIKE", "severity": "warning" } ] }
 ```
 - خطاها: `401` (Agent احراز نشده)، `403` (host_id با توکن ناسازگار)، `404` (Agent ناشناخته در حالت توکن؛ ابتدا heartbeat بفرستید)، `422` (اعتبارسنجی).
+- هر رویداد پس از ذخیره به Alert Engine داده می‌شود؛ `alerts_created` فقط هشدارهای تازه‌ساخته‌شده را برمی‌گرداند (هشدارهای در حال cooldown یا رویدادهای بدون قانون در آن نیستند).
 
 ## خواندن داده‌ها (کاربر 🔒)
 
@@ -104,7 +110,15 @@ Agent جدید در `agents` ساخته (upsert) و `last_seen`/`is_online=true`
 ```
 
 ### `GET /api/v1/agents/{host_id}`
-جزئیات یک Agent + ۱۰ رویداد آخر + هشدارهای باز. `404` اگر وجود نداشته باشد.
+جزئیات یک Agent (همان فیلدهای `AgentOut`) به‌همراه `recent_events` (۱۰ رویداد آخر) و `active_alerts` (هشدارهای تأییدنشده، حداکثر ۲۰ مورد، جدیدترین اول). `404` اگر Agent وجود نداشته باشد.
+```json
+{
+  "id": "PC-ENG-07", "machine": "PC-ENG-07", "os": "windows", "online": true,
+  "seconds_since_seen": 12, "events_24h": 143, "open_alerts": 1,
+  "recent_events": [ { "id": 101, "ts": "...", "host_id": "PC-ENG-07", "type": "network.sample", "payload": {}, "user": "ali" } ],
+  "active_alerts": [ { "id": "ALT-20261216-A1B2C3", "severity": "warning", "category": "TRAFFIC_SPIKE", "...": "..." } ]
+}
+```
 
 ### `GET /api/v1/events`
 پارامترها: `host_id`، `type`، `since` (ISO-8601)، `until` (ISO-8601)، `limit` (پیش‌فرض 100، حداکثر 1000)، `offset`، `order=desc|asc`.

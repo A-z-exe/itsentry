@@ -13,7 +13,7 @@
 | فاز | عنوان | وضعیت | تگ |
 |---|---|---|---|
 | ۰ | Bootstrap (اسکلت، بکاپ، مستندات، CI) | ✅ کامل | `v0.0.1-bootstrap` |
-| ۱ | MVP (Agent پایه + REST API + JWT + Dashboard + Telegram) | ⏳ در حال اجرا | `v0.1.0-mvp` |
+| ۱ | MVP (Agent پایه + REST API + JWT + Dashboard + Telegram) | ✅ کامل | `v0.1.0-mvp` |
 | ۲ | Detection (Rule Engine + FIM + Honeypot) | ⬜ | `v0.2.0-detection` |
 | ۳ | AI (Assistant + Anomaly Detection) | ⬜ | `v0.3.0-ai` |
 | ۴ | Response (Remote Control + Playbook + Audit) | ⬜ | `v0.4.0-response` |
@@ -32,7 +32,8 @@
 └───────────────────────────▲──────────────────────────────────────────┘
                             │ HTTPS/JSON (REST) [mTLS اختیاری]
 ┌───────────────────────────┴──────────────────────────────────────────┐
-│  agent/sentinel_agent (Python): heartbeat · network · process        │
+│  agent/sentinel_agent (Python): heartbeat · network_monitor ·        │
+│  process_monitor · sender دسته‌ای با retry/backoff (REST + Agent JWT) │
 │  [فاز ۲+] file_integrity · honeypot · access_logger                  │
 │  [فاز ۴+] remote_control · screen_view                               │
 └──────────────────────────────────────────────────────────────────────┘
@@ -45,18 +46,21 @@
 ```
 sentinel (itsentry)/
 ├── agent/                 # Agent جدید Sentinel (Python، REST/JWT)
-│   ├── sentinel_agent/    # main.py، config.py، modules/، utils/
+│   ├── sentinel_agent/    # main.py، config.py، modules/ (network/process)، utils/ (api_client، logging)
+│   ├── config.example.yaml
+│   ├── Dockerfile
 │   └── tests/
 ├── manager/
-│   ├── backend/           # FastAPI، SQLAlchemy، Alembic، engines/، tests/
-│   ├── frontend/          # React + Vite + TypeScript + Tailwind
-│   └── docker-compose.yml # استک کامل: postgres، redis، backend، frontend
+│   ├── backend/           # FastAPI، SQLAlchemy، Alembic (alembic/versions)، engines/، services/، tests/
+│   ├── frontend/          # React + Vite + TypeScript + Tailwind (صفحات Dashboard، Agents، Events، Alerts)
+│   └── docker-compose.yml # استک مستقل Manager: postgres، redis، backend، frontend
 ├── server/                # (legacy) سرور MQTT itsentry
 ├── agent-win/ agent-posix/ honeypot/ schema/   # (legacy) حفظ‌شده
 ├── docs/                  # ARCHITECTURE.md، API.md، SECURITY.md
-├── scripts/               # backup.sh، backup.ps1، deploy.sh
-├── .github/workflows/     # CI
+├── scripts/               # backup.sh، backup.ps1، deploy.sh، e2e_mvp.py
+├── .github/workflows/     # CI (backend، agent، frontend)
 ├── PROGRESS.md · TEST_CHECKLIST.html · CHANGELOG.md · README.md
+├── .env.example           # همه متغیرهای محیطی (بدون secret واقعی)
 └── docker-compose.yml     # استک ریشه (پروفایل‌های ai و legacy)
 ```
 
@@ -78,6 +82,16 @@ scripts/deploy.sh          # postgres + redis + backend + frontend
 
 - ورود اولیه با `SENTINEL_ADMIN_USERNAME` / `SENTINEL_ADMIN_PASSWORD` از `.env` (در اولین استارت ساخته می‌شود؛ فوراً تغییر دهید).
 - برای فعال‌کردن Ollama: `scripts/deploy.sh --with-ai` · برای پایپ‌لاین MQTT قدیمی: `--legacy`.
+- سرویس‌های استک ریشه: `postgres`، `redis`، `backend` (`:8000`)، `frontend` (`:3000`)؛ پروفایل `ai` شامل `ollama` (`127.0.0.1:11434`) و پروفایل `legacy` شامل `postgres-legacy`، `emqx` و `itsentry-server` است.
+- استک مستقل Manager: `cd manager && docker compose up -d --build` (همان سرویس‌ها با build contextهای `./backend` و `./frontend`).
+- Nginx داشبورد مسیر `/api/` را به `backend:8000` پروکسی می‌کند؛ بنابراین داشبورد با `/api/v1` نسبی کار می‌کند و نیازی به تنظیم آدرس API در build نیست.
+
+## قابلیت‌های فاز ۱ (MVP)
+
+- **Backend**: FastAPI + SQLAlchemy 2 + Alembic (`0001_initial`)، احراز هویت JWT (کاربر) و Agent (کلید مشترک یا Agent JWT مقید به `host_id`)، ثبت heartbeat/رویدادها، Alert Engine با قوانین پایه (`TRAFFIC_SPIKE`، `SUSPICIOUS_PROC`، `FIM_VIOLATION`، `HONEYPOT_TOUCHED`، `PANEL_ACCESS_ATTEMPT`)، cooldown، اعلان تلگرام (dry-run پیش‌فرض)، sweeper آفلاین‌شدن Agentها، آمار ۲۴ ساعته و `/health`.
+- **Agent**: پیکربندی YAML/JSON با override محیطی، heartbeat دوره‌ای، نمونه‌برداری شبکه (`network.sample`)، اسکن پروسه‌ها با امتیاز ریسک (`process.snapshot` / `process.suspicious`)، صف و ارسال دسته‌ای با retry/backoff و ثبت مجدد خودکار در صورت `404`، توقف تمیز روی SIGINT/SIGTERM، mTLS اختیاری.
+- **Dashboard**: صفحه ورود، داشبورد آماری با تایم‌لاین ۲۴ ساعته، لیست Agentها با فیلتر وضعیت/جستجو، جزئیات Agent (رویدادها و هشدارهای باز)، رویدادها با فیلتر و صفحه‌بندی، هشدارها با فیلتر سطح/دسته/وضعیت و تأیید هشدار.
+- قرارداد کامل API: [`docs/API.md`](docs/API.md).
 
 ## اجرا در حالت توسعه (بدون Docker)
 
@@ -95,8 +109,9 @@ npm install && npm run dev        # http://localhost:5173 (پروکسی /api ب�
 
 # Agent (ترمینال سوم)
 cd agent
+python -m venv .venv && . .venv/Scripts/activate    # لینوکس/مک: source .venv/bin/activate
 pip install -r requirements-dev.txt
-cp sentinel_agent/config.example.yaml config.yaml   # manager_url و api_key را پر کنید
+cp config.example.yaml config.yaml   # manager_url و api_key را پر کنید
 python -m sentinel_agent.main -c config.yaml
 ```
 
@@ -109,9 +124,13 @@ cd manager/backend && pytest --cov=app --cov-report=term-missing
 cd agent && pytest --cov=sentinel_agent --cov-report=term-missing
 # Frontend
 cd manager/frontend && npm test -- --run && npm run build
-# E2E (Agent → Manager → alert تلگرام در حالت dry-run)
-python scripts/e2e_mvp.py
+# E2E (Agent → Manager → Alert Engine → Telegram dry-run → Dashboard APIs)
+# سرور واقعی uvicorn + پردازه واقعی Agent روی پورت موقت و SQLite موقت اجرا می‌شود (بدون نیاز به Docker یا تلگرام واقعی)
+manager/backend/.venv/Scripts/python scripts/e2e_mvp.py     # لینوکس/مک: manager/backend/.venv/bin/python scripts/e2e_mvp.py
 ```
+
+- در CI (`.github/workflows/ci.yml`): برای هر سه بخش lint/format check، تست‌ها (با coverage) و build فرانت اجرا می‌شود.
+- E2E به وابستگی‌های `manager/backend/.venv` نیاز دارد (`uvicorn` + `httpx`) و برای Agent از `agent/.venv` استفاده می‌کند؛ با `SENTINEL_AGENT_PYTHON` می‌توان مسیر Python دیگری داد.
 
 ## قوانین کاری پروژه
 
