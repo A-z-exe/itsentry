@@ -1,0 +1,88 @@
+# Sentinel default detection rules (Phase 2).
+# These rules are seeded into the `rules` table on first start and can be
+# managed through /api/v1/rules (CRUD + YAML/JSON import/export + reset).
+version: 1
+rules:
+  - id: sensitive-file-change
+    name: "تغییر فایل حساس"
+    description: "تغییر در فایل‌های حساس سیستم (/etc، System32 و معادل‌ها)"
+    enabled: true
+    event_type: fim.event
+    category: SENSITIVE_FILE_CHANGE
+    severity: critical
+    priority: 30
+    conditions:
+      - field: sensitive
+        operator: equals
+        value: true
+
+  - id: file-integrity-change
+    name: "تغییر یکپارچگی فایل"
+    description: "هر تغییر فایل که توسط File Integrity Monitor گزارش شود"
+    enabled: true
+    event_type: fim.event
+    category: FIM_VIOLATION
+    severity: high
+    priority: 20
+    conditions:
+      - field: sensitive
+        operator: not_equals
+        value: true
+
+  - id: suspicious-process
+    name: "پروسه مشکوک"
+    description: "اجرای پروسه‌ای که در فهرست مشکوک یا دارای امتیاز ریسک بالا است"
+    enabled: true
+    event_type: process.suspicious
+    category: SUSPICIOUS_PROC
+    severity: medium
+    priority: 20
+
+  - id: honeypot-touch
+    name: "تماس با هانی‌پات"
+    description: "اتصال به یکی از پورت‌های جعلی هانی‌پات (22, 23, 445, 3389)"
+    enabled: true
+    event_type: honeypot.touch
+    category: HONEYPOT_TOUCHED
+    severity: critical
+    priority: 30
+
+  - id: panel-access-attempt
+    name: "تلاش دسترسی به پنل"
+    description: "نقض سیاست دسترسی گزارش‌شده توسط Agent"
+    enabled: true
+    event_type: policy.violation
+    category: PANEL_ACCESS_ATTEMPT
+    severity: critical
+    priority: 30
+
+  - id: port-scan
+    name: "پورت اسکن"
+    description: "یک منبع بیش از ۱۰ پورت مقصد متفاوت را در ۵ ثانیه لمس کرده است"
+    enabled: true
+    kind: threshold
+    event_type: network.connection
+    category: PORT_SCAN
+    severity: high
+    priority: 25
+    aggregate: distinct
+    field: port
+    group_by: source_ip
+    operator: gt
+    threshold: 10
+    window_sec: 5
+
+  - id: traffic-spike
+    name: "جهش ترافیک خروجی"
+    description: "مجموع ترافیک خروجی در بازه زمانی از آستانه عبور کرده است"
+    enabled: true
+    kind: threshold
+    event_type: network.sample
+    category: TRAFFIC_SPIKE
+    severity: warning
+    priority: 10
+    aggregate: sum
+    field: bytes_sent_delta
+    operator: gte
+    threshold_mb: 100
+    window_sec: 60

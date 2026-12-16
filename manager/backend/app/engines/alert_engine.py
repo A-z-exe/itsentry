@@ -1,34 +1,27 @@
-"""Phase 1 alert engine: immediate rules + sliding-window traffic spike.
+"""Alert engine: evaluates events through the configurable rule engine.
 
 The engine is deliberately free of database and network access: it takes an
-event, returns an :class:`AlertDraft` or ``None``, and persists nothing. This
-keeps it trivially unit-testable. In Phase 2 these hardcoded rules move into a
-configurable YAML/JSON rule engine (``rule_engine.py``) with CRUD APIs.
+event, returns an :class:`AlertDraft` or ``None``, and persists nothing. Rules
+are supplied by :class:`app.engines.rule_engine.RuleEngine` (built-in defaults
+come from ``default_rules.yaml`` and can be replaced at runtime through the
+``/api/v1/rules`` CRUD API). Cooldown state is kept per ``(host, category)``.
 """
 
-import bisect
 import json
 import logging
 import secrets
-from collections import defaultdict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from app.core.utils import utcnow
+from app.engines.rule_engine import RuleEngine
+from app.engines.rule_models import RuleDefinition, load_default_rules
 
 logger = logging.getLogger(__name__)
 
-# Event type -> (alert category, severity)
-IMMEDIATE_RULES: dict[str, tuple[str, str]] = {
-    "process.suspicious": ("SUSPICIOUS_PROC", "medium"),
-    "fim.event": ("FIM_VIOLATION", "high"),
-    "honeypot.touch": ("HONEYPOT_TOUCHED", "critical"),
-    "policy.violation": ("PANEL_ACCESS_ATTEMPT", "critical"),
-}
-
-SEVERITY_ORDER = ("critical", "high", "medium", "warning")
+SEVERITY_ORDER = ("critical", "high", "medium", "warning", "low")
 
 MAX_DETAIL_FIELD_CHARS = 1000
 
@@ -68,8 +61,15 @@ def _sanitize_detail(payload: dict[str, Any]) -> dict[str, Any]:
     return clean
 
 
+def _extract_user(payload: dict[str, Any]) -> str | None:
+    value = payload.get("username") or payload.get("user")
+    if isinstance(value, str) and value.strip():
+        return value.strip()[:128]
+    return None
+
+
 class AlertEngine:
-    """Evaluates events and emits alert drafts with per-(host, category) cooldown."""
+    """Turns matching rule hits into alert drafts with per-(host, category) cooldown."""
 
     def __init__(
         self,
@@ -78,27 +78,52 @@ class AlertEngine:
         traffic_window_sec: int = 60,
         cooldown_sec: int = 60,
         clock: Callable[[], datetime] = utcnow,
+        rule_engine: RuleEngine | None = None,
+        rules: Iterable[RuleDefinition] | None = None,
     ) -> None:
         self.traffic_spike_mb_min = float(traffic_spike_mb_min)
         self.traffic_window_sec = int(traffic_window_sec)
         self.cooldown_sec = int(cooldown_sec)
         self._clock = clock
-        self._traffic: dict[str, deque[tuple[datetime, float]]] = defaultdict(deque)
         self._cooldowns: dict[tuple[str, str], datetime] = {}
+        if rule_engine is not None:
+            self.rule_engine = rule_engine
+        else:
+            default_rules = (
+                list(rules)
+                if rules is not None
+                else load_default_rules(
+                    traffic_spike_mb_min=self.traffic_spike_mb_min,
+                    traffic_window_sec=self.traffic_window_sec,
+                )
+            )
+            self.rule_engine = RuleEngine(default_rules)
+
+    # ------------------------------------------------------------------ rules
+    @property
+    def rules(self) -> tuple[RuleDefinition, ...]:
+        """Active rules in evaluation order."""
+        return self.rule_engine.rules
+
+    def replace_rules(self, rules: Iterable[RuleDefinition]) -> None:
+        """Hot-reload the rule set (used by the rules CRUD API)."""
+        self.rule_engine.replace_rules(rules)
 
     def reset(self) -> None:
         """Clear in-memory windows and cooldown state (used by tests)."""
-        self._traffic.clear()
+        self.rule_engine.reset()
         self._cooldowns.clear()
 
     # ------------------------------------------------------------------ cooldown
-    def _in_cooldown(self, host_id: str, category: str, ts: datetime) -> bool:
+    def _in_cooldown(self, host_id: str, category: str, ts: datetime, cooldown_sec: int) -> bool:
+        if cooldown_sec <= 0:
+            return False
         last = self._cooldowns.get((host_id, category))
         if last is None:
             return False
         elapsed = (ts - last).total_seconds()
         # Negative elapsed (out-of-order timestamps) must not lock alerts forever.
-        return 0 <= elapsed < self.cooldown_sec
+        return 0 <= elapsed < cooldown_sec
 
     def _mark(self, host_id: str, category: str, ts: datetime) -> None:
         self._cooldowns[(host_id, category)] = ts
@@ -118,81 +143,26 @@ class AlertEngine:
         now = ts or self._clock()
         user = user or _extract_user(data)
 
-        if event_type == "network.sample":
-            return self._evaluate_traffic(host_id, data, user, now)
-
-        rule = IMMEDIATE_RULES.get(event_type)
-        if rule is None:
-            return None
-        category, severity = rule
-        if self._in_cooldown(host_id, category, now):
-            return None
-        self._mark(host_id, category, now)
-        return AlertDraft(
-            id=make_alert_id(now),
-            ts=now,
-            severity=severity,
-            category=category,
-            host_id=host_id,
-            user=user,
-            detail=_sanitize_detail(data),
+        hits = self.rule_engine.evaluate(
+            host_id=host_id, event_type=event_type, payload=data, ts=now
         )
-
-    def _evaluate_traffic(
-        self, host_id: str, payload: dict[str, Any], user: str | None, ts: datetime
-    ) -> AlertDraft | None:
-        sent = payload.get("bytes_sent_delta", 0)
-        try:
-            sent_bytes = max(0.0, float(sent))
-        except (TypeError, ValueError):
-            sent_bytes = 0.0
-
-        window = self._traffic[host_id]
-        if window and ts < window[-1][0]:
-            # Out-of-order sample: keep the window sorted by timestamp so a
-            # late-arriving event never re-triggers on unrelated traffic.
-            entries = list(window)
-            position = bisect.bisect_right([t for t, _ in entries], ts)
-            entries.insert(position, (ts, sent_bytes))
-            window.clear()
-            window.extend(entries)
-        else:
-            window.append((ts, sent_bytes))
-        cutoff = ts.timestamp() - self.traffic_window_sec
-        while window and window[0][0].timestamp() < cutoff:
-            window.popleft()
-
-        relevant = [value for sample_ts, value in window if sample_ts <= ts]
-        total_bytes = sum(relevant)
-        threshold_bytes = self.traffic_spike_mb_min * 1024 * 1024
-        if total_bytes < threshold_bytes or threshold_bytes <= 0:
-            return None
-
-        category = "TRAFFIC_SPIKE"
-        if self._in_cooldown(host_id, category, ts):
-            return None
-        self._mark(host_id, category, ts)
-        return AlertDraft(
-            id=make_alert_id(ts),
-            ts=ts,
-            severity="warning",
-            category=category,
-            host_id=host_id,
-            user=user,
-            detail={
-                "window_sec": self.traffic_window_sec,
-                "total_bytes": int(total_bytes),
-                "threshold_mb": self.traffic_spike_mb_min,
-                "samples": len(relevant),
-            },
-        )
-
-
-def _extract_user(payload: dict[str, Any]) -> str | None:
-    value = payload.get("username") or payload.get("user")
-    if isinstance(value, str) and value.strip():
-        return value.strip()[:128]
-    return None
+        for hit in hits:
+            rule = hit.rule
+            cooldown = self.cooldown_sec if rule.cooldown_sec is None else rule.cooldown_sec
+            if self._in_cooldown(host_id, rule.category, now, cooldown):
+                continue
+            self._mark(host_id, rule.category, now)
+            detail = {**hit.detail, "rule_id": rule.id, "rule_name": rule.name}
+            return AlertDraft(
+                id=make_alert_id(now),
+                ts=now,
+                severity=rule.severity,
+                category=rule.category,
+                host_id=host_id,
+                user=user,
+                detail=_sanitize_detail(detail),
+            )
+        return None
 
 
 def build_engine_from_settings(settings: Any) -> AlertEngine:

@@ -98,6 +98,9 @@ def test_traffic_spike_accumulates_within_window():
         "total_bytes": mb,
         "threshold_mb": 1.0,
         "samples": 2,
+        "operator": "gte",
+        "rule_id": "traffic-spike",
+        "rule_name": "جهش ترافیک خروجی",
     }
     assert draft.user == "ali"
     # Cooldown suppresses a second alert immediately
@@ -132,6 +135,15 @@ def test_traffic_samples_outside_window_are_dropped():
         ts=T0 + timedelta(seconds=61),
     )
     assert draft is None
+    assert (
+        engine.evaluate(
+            host_id="PC-1",
+            event_type="network.sample",
+            payload={"bytes_sent_delta": 0.3 * mb},
+            ts=T0 + timedelta(seconds=62),
+        )
+        is not None
+    )
 
 
 def test_traffic_ignores_negative_and_invalid_values():

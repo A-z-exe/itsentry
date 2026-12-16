@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 
 from app import __version__
-from app.api import agents, alerts, auth, events, stats
+from app.api import agents, alerts, auth, events, rules, stats
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.core.security import hash_password
@@ -21,6 +21,7 @@ from app.engines.alert_engine import build_engine_from_settings
 from app.models.user import User
 from app.schemas import HealthResponse
 from app.services.agent_service import sweep_offline_agents
+from app.services.rule_service import seed_default_rules, sync_engine_rules
 from app.services.telegram import TelegramNotifier
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         Base.metadata.create_all(bind=engine)
         seed_admin(cfg)
+        with SessionLocal() as db:
+            seed_default_rules(db)
+            sync_engine_rules(db, app.state.alert_engine)
         sweeper = asyncio.create_task(
             _offline_sweeper(cfg.sweeper_interval_sec, cfg.heartbeat_timeout_sec)
         )
@@ -113,6 +117,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(agents.router)
     app.include_router(events.router)
     app.include_router(alerts.router)
+    app.include_router(rules.router)
     app.include_router(stats.router)
 
     @app.exception_handler(Exception)

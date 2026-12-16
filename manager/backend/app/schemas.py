@@ -3,7 +3,7 @@
 import json
 import re
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
@@ -175,6 +175,65 @@ class AlertAckResponse(BaseModel):
 class AgentDetail(AgentOut):
     recent_events: list[EventOut] = Field(default_factory=list)
     active_alerts: list[AlertOut] = Field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- rules
+class RuleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    description: str
+    enabled: bool
+    event_type: str
+    category: str
+    severity: str
+    kind: str
+    priority: int
+    is_builtin: bool
+    conditions: list[dict[str, Any]] = Field(default_factory=list)
+    definition: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class RuleListResponse(BaseModel):
+    items: list[RuleOut]
+    total: int
+
+
+class RulePatch(BaseModel):
+    """Partial update: only supplied keys override the current definition."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+    enabled: bool | None = None
+    severity: str | None = None
+    priority: int | None = Field(default=None, ge=-1000, le=1000)
+    conditions: list[dict[str, Any]] | None = None
+
+
+class RuleImportRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=500_000)
+    format: Literal["auto", "yaml", "json"] = "auto"
+    replace: bool = False
+
+
+class RuleImportResponse(BaseModel):
+    imported: int
+    rules: list[RuleOut]
+
+
+class RuleExportResponse(BaseModel):
+    format: Literal["yaml", "json"]
+    content: str
+
+
+class RuleResetResponse(BaseModel):
+    ok: bool = True
+    rules: list[RuleOut]
 
 
 # --------------------------------------------------------------------------- stats
