@@ -7,6 +7,52 @@ Format based on [Keep a Changelog](https://keepachangelog.com/) and [SemVer](htt
 
 ---
 
+## [0.2.0-detection] — 2026-12-17
+
+### Added
+- **Rule Engine (Backend)**
+  - `app/engines/rule_models.py`: Pydantic rule document (`RuleDefinition`, `RuleCondition`) with 16 match operators (`equals`, `not_equals`, `contains`, `not_contains`, `startswith`, `endswith`, `regex`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte`, `exists`, `not_exists`), `match` and `threshold` (`distinct`/`count`/`sum`) rule kinds, YAML/JSON document parser/dumper (`parse_rules_document` / `dump_rules_document`, safe_load, duplicate-id rejection, Persian error wrapping).
+  - `app/engines/rule_engine.py`: priority-ordered evaluation (`(-priority, id)`), nested field resolution, per-`(rule, host, group)` sliding-window threshold evaluation with out-of-order handling, negative sum clamping, bounded detail values; `RuleEngine.replace_rules/reset` for hot reload.
+  - `app/engines/default_rules.yaml`: 7 built-in rules — `sensitive-file-change` (`SENSITIVE_FILE_CHANGE`, critical), `file-integrity-change` (`FIM_VIOLATION`, high), `suspicious-process` (`SUSPICIOUS_PROC`, medium), `honeypot-touch` (`HONEYPOT_TOUCHED`, critical), `panel-access-attempt` (`PANEL_ACCESS_ATTEMPT`, critical), `port-scan` (`PORT_SCAN`, high; distinct `port` per `source_ip`, > 10 in 5 s), `traffic-spike` (`TRAFFIC_SPIKE`, warning; sum `bytes_sent_delta` ≥ `SENTINEL_TRAFFIC_SPIKE_MB_MIN` MB in `SENTINEL_TRAFFIC_WINDOW_SEC`).
+  - `app/engines/alert_engine.py`: now delegates to `RuleEngine`; per-(host, category) cooldown with per-rule `cooldown_sec` override; alert `detail` includes `rule_id`/`rule_name`.
+  - Table `rules` (`app/models/rule.py`) + Alembic migration `0002_rules` (indexes on `enabled`, `event_type`, `category`, `severity`).
+  - `app/services/rule_service.py`: default-rule seeding (adapting `traffic-spike` to env settings), list/effective/upsert/replace/reset helpers, engine sync; seeding + sync wired into app lifespan.
+  - Rules API (`app/api/rules.py`, JWT): `GET /api/v1/rules` (filters `enabled`, `event_type`, `severity`; ordered `{items, total}`), `POST` (201, 409 duplicate id), `GET /export?format=yaml|json`, `POST /import` (`{content, format: auto|yaml|json, replace}`; 422 invalid), `POST /reset`, `GET/PUT/PATCH/DELETE /{rule_id}` (PATCH partial; PUT id mismatch → 422; delete → 204); every mutation hot-reloads the engine.
+- **Agent collectors (Phase 2)**
+  - `modules/file_integrity.py`: SHA-256 baseline (in-memory + optional JSON file), `FileIntegrityMonitor` with debounce, `watchdog` observer with automatic polling fallback, `FimCollector`, emits `fim.event` (`path, action, hash, previous_hash, size, sensitive`); sensitive path patterns (`/etc`, `/usr/bin`, `/usr/sbin`, `/bin`, `/sbin`, Windows `System32\config` and `drivers\etc`).
+  - `modules/honeypot.py`: raw TCP fake listeners (default 22/23/445/3389) with service banners, captures up to 512 bytes, extracts username, emits `honeypot.touch` (`port, service, source_ip, source_port, banner, bytes, username`); bind failures are logged and skipped.
+  - `modules/port_scan.py`: `collect_connections`, `PortScanDetector` (distinct ports per source within window), emits `network.connection` for each new `(source_ip, port)` with `scan_detected` hint.
+  - Config: `fim_*`, `honeypot_*`, `port_scan_*` settings with validation, env overrides (`SENTINEL_FIM_ENABLED`, `SENTINEL_HONEYPOT_ENABLED`, `SENTINEL_HONEYPOT_PORTS`, `SENTINEL_PORT_SCAN_ENABLED`), updated `agent/config.example.yaml`; `AgentApp` runs 7 threads (heartbeat, sender, network, process, fim, honeypot, port-scan); `watchdog>=4.0` dependency.
+- **Dashboard (Frontend)**
+  - Rules page (`/rules`, nav «قوانین»): list with enabled/severity filters and local search, create/edit form (`RuleForm`) supporting `match` and `threshold` rules, quick enable/disable via PATCH, delete with confirmation, reset to defaults, export/import YAML/JSON panel (`RuleTransferPanel`) with copy-to-clipboard and validation messages.
+  - Rule helpers/types/API client (`lib/rules.ts`, `lib/ruleForm.ts`, `api.ts` rules methods, `types.ts` rule types) and unit tests (`lib/ruleForm.test.ts`).
+  - Alerts severity colours aligned to yellow/orange/red (`medium` yellow, `high` orange, `critical` red).
+- **E2E & tooling**
+  - `scripts/e2e_detection.py`: real uvicorn backend + real agent process E2E — sensitive FIM → `SENSITIVE_FILE_CHANGE`, regular FIM → `FIM_VIOLATION`, honeypot touch → `HONEYPOT_TOUCHED`, 12 distinct ports → `PORT_SCAN`, rule CRUD/duplicate/import/export/reset with hot reload, dashboard alerts/stats checks.
+  - `.env.example`: Phase 2 rules section and agent-side flags; `.gitignore`: root-anchored Python `/lib/` so `manager/frontend/src/lib/` is tracked (previously ignored, which had hidden the frontend API/format helpers and their tests from git).
+  - Version bumped to `0.2.0` (backend, agent, frontend).
+
+### Changed
+- `AlertEngine` rules are data-driven from the `rules` table / rule engine instead of hard-coded conditions; `TRAFFIC_SPIKE` is now a threshold rule whose default threshold follows `SENTINEL_TRAFFIC_SPIKE_MB_MIN` / `SENTINEL_TRAFFIC_WINDOW_SEC`.
+- `fim.event` payload enriched with `hash`, `previous_hash`, `sensitive`; `honeypot.touch` payload enriched with `port, service, source_ip, source_port, banner, bytes, username`.
+- `SEVERITY_ORDER` in alert engine: `critical, high, medium, warning, low`; alert medium badge colour changed from amber to yellow.
+
+### Security
+- Rule documents are parsed with `yaml.safe_load`, bounded in size (500k chars), validated with Pydantic and regex-compiled at rule creation; rules API is JWT-protected and hot-reloads atomically.
+- FIM sends only metadata and SHA-256 hashes (never file contents); honeypot captures at most 512 bytes and must only be exposed on internal networks; honeypot port conflicts are logged and skipped.
+- `docs/SECURITY.md` extended with Phase 2 operational and legal notes (FIM permissions, baseline file protection, honeypot exposure, untrusted captured input escaping).
+
+### Tests
+- Backend: 126 tests passed, 98% coverage (ruff + black clean).
+- Agent: 137 tests passed, 98% coverage (ruff + black clean).
+- Frontend: 65 tests passed in 11 files (incl. new `RulesPage` and rule-form tests); `tsc && vite build`, ESLint and Prettier checks clean.
+- E2E: `scripts/e2e_detection.py` passed; `scripts/e2e_mvp.py` re-run passed.
+
+### Known limitations
+- Docker CLI was still unavailable in the build environment, so `docker compose up` was not executed; compose files remain YAML-validated from Phase 1 and the stack was exercised via real local processes in the E2E scripts.
+- Sliding-window threshold state is in-memory and resets on backend restart (documented in `docs/ARCHITECTURE.md`).
+- E2E uses free high honeypot ports and temporary FIM directories so it runs without Administrator privileges; default ports 22/23/445/3389 are covered by unit tests.
+
 ## [0.1.0-mvp] — 2026-12-16
 
 ### Added
@@ -76,6 +122,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/) and [SemVer](htt
 ### Security
 - No secrets committed; configuration is environment-driven (`.env`, gitignored).
 
-[Unreleased]: https://github.com/A-z-exe/itsentry/compare/v0.1.0-mvp...HEAD
+[Unreleased]: https://github.com/A-z-exe/itsentry/compare/v0.2.0-detection...HEAD
+[0.2.0-detection]: https://github.com/A-z-exe/itsentry/compare/v0.1.0-mvp...v0.2.0-detection
 [0.1.0-mvp]: https://github.com/A-z-exe/itsentry/compare/v0.0.1-bootstrap...v0.1.0-mvp
 [0.0.1-bootstrap]: https://github.com/A-z-exe/itsentry/releases/tag/v0.0.1-bootstrap

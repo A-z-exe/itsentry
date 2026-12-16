@@ -79,10 +79,24 @@ Agent جدید در `agents` ساخته (upsert) و `last_seen`/`is_online=true`
     {
       "type": "process.suspicious",
       "payload": { "pid": 4321, "name": "powershell.exe", "cmdline": "powershell -enc ...", "username": "CORP\\ali", "risk_score": 2 }
+    },
+    {
+      "type": "fim.event",
+      "payload": { "path": "/etc/passwd", "action": "modified", "hash": "<sha256>", "previous_hash": "<sha256>", "size": 2048, "sensitive": true }
+    },
+    {
+      "type": "honeypot.touch",
+      "payload": { "port": 22, "service": "ssh", "source_ip": "10.0.0.9", "source_port": 51422, "banner": "SSH-2.0-OpenSSH_9.6\r\n", "bytes": 24, "username": "root" }
+    },
+    {
+      "type": "network.connection",
+      "payload": { "source_ip": "10.0.0.9", "port": 1001, "local_port": 443, "protocol": "tcp", "scan_detected": false }
     }
   ]
 }
 ```
+- رویدادهای فاز ۲: `fim.event` (تغییر فایل با `hash`/`previous_hash` SHA-256 و پرچم `sensitive`)، `honeypot.touch` (اتصال به پورت جعلی همراه با service/banner/username)، `network.connection` (هر اتصال تازه‌ی `(source_ip, port)`؛ پرچم `scan_detected` فقط اطلاع‌رسانی است و تشخیص نهایی با قانون آستانه‌ای سمت سرور است).
+- قوانین به‌صورت پیش‌فرض هنگام بالا آمدن سرور در جدول `rules` seed و به موتور تشخیص sync می‌شوند (قابل تغییر از API قوانین).
 - تعداد رویدادها: `1..100` در هر درخواست · `type` با الگوی `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]+)+$` · `timestamp` اختیاری ISO-8601 (naive → UTC).
 - پاسخ `200`:
 ```json
@@ -162,22 +176,101 @@ Agent جدید در `agents` ساخته (upsert) و `last_seen`/`is_online=true`
 ```
 
 ### `GET /health`
-بدون احراز هویت: `{ "status": "ok", "version": "0.1.0", "database": "ok", "telegram": "dry_run" | "configured" | "disabled" }`
+بدون احراز هویت: `{ "status": "ok", "version": "0.2.0", "database": "ok", "telegram": "dry_run" | "configured" | "disabled" }`
 
 ## کدهای خطا
 بدنه خطاهای FastAPI: `{ "detail": "..." }`. برای `422` لیست خطاهای اعتبارسنجی در `detail` برمی‌گردد. خطاهای غیرمنتظره به‌صورت `500` با پیام عمومی و ثبت stack trace در لاگ JSON سرور پاسخ داده می‌شوند.
 
-## قوانین هشدار فاز ۱
+## قوانین تشخیص (Rule Engine) — فاز ۲
 
-| دسته | شدت | شرط |
-|---|---|---|
-| `TRAFFIC_SPIKE` | `warning` | مجموع `bytes_sent_delta` رویدادهای `network.sample` یک هاست در ۶۰ ثانیه ≥ `SENTINEL_TRAFFIC_SPIKE_MB_MIN` مگابایت |
-| `SUSPICIOUS_PROC` | `medium` | رویداد `process.suspicious` |
-| `FIM_VIOLATION` | `high` | رویداد `fim.event` |
-| `HONEYPOT_TOUCHED` | `critical` | رویداد `honeypot.touch` |
-| `PANEL_ACCESS_ATTEMPT` | `critical` | رویداد `policy.violation` |
+همه مسیرهای زیر نیازمند JWT کاربر (🔒) هستند. هر تغییر (ایجاد/ویرایش/حذف/import/reset) بلافاصله موتور تشخیص در حال اجرا را sync می‌کند؛ نیازی به ری‌استارت نیست. قوانین پیش‌فرض در `app/engines/default_rules.yaml` قرار دارند و هنگام اولین استارت (یا `POST /reset`) در جدول `rules` نوشته می‌شوند.
 
-همه هشدارها با cooldown پیش‌فرض ۶۰ ثانیه به‌ازای `(host_id, category)` ساخته می‌شوند.
+### سند قانون
+
+```json
+{
+  "id": "port-scan",
+  "name": "Port Scan",
+  "description": "بیش از ۱۰ پورت متمایز از یک مبدأ در ۵ ثانیه",
+  "enabled": true,
+  "event_type": "network.connection",
+  "category": "PORT_SCAN",
+  "severity": "high",
+  "kind": "threshold",
+  "priority": 25,
+  "conditions": [{ "field": "protocol", "operator": "equals", "value": "tcp" }],
+  "cooldown_sec": 0,
+  "aggregate": "distinct",
+  "field": "port",
+  "group_by": "source_ip",
+  "operator": "gt",
+  "threshold": 10,
+  "window_sec": 5
+}
+```
+
+| فیلد | توضیح |
+|---|---|
+| `id` | الگوی `^[a-z][a-z0-9_-]{1,63}$` (در `PUT` باید با `{rule_id}` مسیر یکی باشد) |
+| `name`, `description` | نام و توضیح قانون |
+| `enabled` | فعال/غیرفعال |
+| `event_type` | نوع رویداد با نقطه (مثل `fim.event`) |
+| `category` | دسته هشدار، الگوی `^[A-Z][A-Z0-9_]{1,63}$` |
+| `severity` | `low` / `medium` / `warning` / `high` / `critical` (ترتیب نمایش: critical > high > medium > warning > low) |
+| `kind` | `match` (تطبیق مستقیم شرط‌ها) یا `threshold` (پنجره لغزان) |
+| `priority` | عدد صحیح `-1000..1000`؛ ترتیب ارزیابی نزولی بر اساس priority و سپس id |
+| `conditions` | حداکثر ۱۰ شرط؛ عملگرها: `equals, not_equals, contains, not_contains, startswith, endswith, regex, in, not_in, gt, gte, lt, lte, exists, not_exists`؛ `case_sensitive` اختیاری |
+| `cooldown_sec` | اختیاری؛ اگر > ۰ باشد جایگزین `SENTINEL_ALERT_COOLDOWN_SEC` برای این قانون می‌شود |
+| `aggregate` | فقط `threshold`: `distinct` (تعداد مقادیر متمایز `field`)، `count` (تعداد رویدادها) یا `sum` (مجموع `field`) |
+| `field`, `group_by` | فقط `threshold`: فیلد تجمیع و فیلد گروه‌بندی (مثل `source_ip`)؛ در `count` فیلد می‌تواند خالی باشد |
+| `operator`, `threshold`, `threshold_mb` | فقط `threshold`: عملگرهای `gt, gte, lt, lte`؛ برای `sum` می‌توان به‌جای `threshold` از `threshold_mb` (مگابایت) استفاده کرد |
+| `window_sec` | فقط `threshold`: طول پنجره لغزان (ثانیه، > ۰) |
+
+جزئیات هشدار ساخته‌شده (`detail`) در قوانین `match` برابر payload رویداد به‌همراه `rule_id` و `rule_name` است. در قوانین `threshold` فیلدهای `window_sec`، `samples`، `operator`، و در صورت گروه‌بندی `group`/`group_by` اضافه می‌شوند و بسته به `aggregate`: `distinct` → `distinct_count`, `threshold`, `values` (حداکثر ۵۰ مقدار)؛ `sum` → `total_bytes` و `threshold_mb` (یا `threshold`)؛ `count` → `count` و `threshold`.
+
+### مسیرها
+
+| متد و مسیر | توضیح |
+|---|---|
+| `GET /api/v1/rules` | لیست قوانین به ترتیب ارزیابی؛ فیلترهای اختیاری `enabled=true|false`، `event_type`، `severity`. پاسخ: `{ "items": [RuleOut...], "total": n }` |
+| `POST /api/v1/rules` | ایجاد قانون جدید؛ پاسخ `201` با `RuleOut`؛ `409` اگر id تکراری باشد |
+| `GET /api/v1/rules/export?format=yaml|json` | خروجی سند قوانین: `{ "format": "yaml", "content": "rules:\n  - ..." }` (پیش‌فرض `yaml`) |
+| `POST /api/v1/rules/import` | ورودی `{ "content": "...", "format": "auto"|"yaml"|"json", "replace": false }`؛ فرمت `auto` با تلاش YAML سپس JSON تشخیص می‌دهد. پاسخ `{ "imported": n, "rules": [...] }`؛ سند نامعتبر → `422`. با `replace=true` قوانین قبلی (از جمله built-inها) با سند جدید جایگزین می‌شوند |
+| `POST /api/v1/rules/reset` | بازگردانی قوانین پیش‌فرض built-in؛ پاسخ `{ "ok": true, "rules": [...] }` |
+| `GET /api/v1/rules/{rule_id}` | یک قانون؛ `404` اگر نباشد |
+| `PUT /api/v1/rules/{rule_id}` | جایگزینی کامل قانون (id در بدنه باید با مسیر یکی باشد، وگرنه `422`) |
+| `PATCH /api/v1/rules/{rule_id}` | ویرایش جزئی: `name`, `description`, `enabled`, `severity`, `priority`, `conditions`؛ نتیجه با تعریف فعلی merge و کامل اعتبارسنجی می‌شود |
+| `DELETE /api/v1/rules/{rule_id}` | حذف قانون؛ پاسخ `204` بدون بدنه؛ `404` اگر نباشد |
+
+`RuleOut`:
+```json
+{
+  "id": "sensitive-file-change", "name": "Sensitive File Change", "description": "...",
+  "enabled": true, "event_type": "fim.event", "category": "SENSITIVE_FILE_CHANGE",
+  "severity": "critical", "kind": "match", "priority": 30, "is_builtin": true,
+  "conditions": [{ "field": "sensitive", "operator": "equals", "value": true, "case_sensitive": false }],
+  "definition": { "...": "سند کامل قانون" },
+  "created_at": "2026-12-17T00:00:00+00:00", "updated_at": "2026-12-17T00:00:00+00:00"
+}
+```
+
+قالب سند YAML/JSON: یک لیست از قوانین یا شیء `{ "rules": [ ... ] }`. خطاهای YAML/JSON نامعتبر یا نقض اعتبارسنجی با `detail` فارسی و کد `422` برگردانده می‌شوند. سند با `yaml.safe_load` خوانده می‌شود (بدون اجرای کد).
+
+### قوانین پیش‌فرض (فاز ۲)
+
+| id | دسته | شدت | نوع | شرط |
+|---|---|---|---|---|
+| `sensitive-file-change` | `SENSITIVE_FILE_CHANGE` | `critical` | match | `fim.event` با `sensitive == true` |
+| `file-integrity-change` | `FIM_VIOLATION` | `high` | match | `fim.event` با `sensitive != true` |
+| `suspicious-process` | `SUSPICIOUS_PROC` | `medium` | match | `process.suspicious` |
+| `honeypot-touch` | `HONEYPOT_TOUCHED` | `critical` | match | `honeypot.touch` |
+| `panel-access-attempt` | `PANEL_ACCESS_ATTEMPT` | `critical` | match | `policy.violation` |
+| `port-scan` | `PORT_SCAN` | `high` | threshold | `network.connection`، `distinct port` گروه‌بندی `source_ip`، `> 10` در پنجره ۵ ثانیه |
+| `traffic-spike` | `TRAFFIC_SPIKE` | `warning` | threshold | `network.sample`، `sum bytes_sent_delta`، `>= SENTINEL_TRAFFIC_SPIKE_MB_MIN` مگابایت در `SENTINEL_TRAFFIC_WINDOW_SEC` ثانیه |
+
+- ترتیب ارزیابی: `sensitive-file-change` (30)، `honeypot-touch` (30)، `panel-access-attempt` (30)، `port-scan` (25)، `file-integrity-change` (20)، `suspicious-process` (20)، `traffic-spike` (10).
+- cooldown: مقدار `cooldown_sec` قانون اگر > ۰ باشد، وگرنه `SENTINEL_ALERT_COOLDOWN_SEC`؛ به‌ازای `(host_id, category)`.
+- پنجره‌های لغزان در حافظه نگهداری می‌شوند؛ ری‌استارت سرور آن‌ها را خالی می‌کند.
 
 ## فازهای بعدی (طرح)
-- فاز ۲: `/api/v1/rules` (CRUD)، `/api/v1/alerts` توسعه‌یافته · فاز ۳: `/api/v1/ai/incidents/{id}/summary`، `/api/v1/ai/chat` · فاز ۴: `/api/v1/agents/{id}/actions` + WebSocket `/ws/agents/{id}` + `/api/v1/playbooks` · فاز ۵: `/api/v1/threat-intel`، `/api/v1/compliance/report`، `/api/v1/yara/rules`.
+- فاز ۳: `/api/v1/ai/incidents/{id}/summary`، `/api/v1/ai/chat` · فاز ۴: `/api/v1/agents/{id}/actions` + WebSocket `/ws/agents/{id}` + `/api/v1/playbooks` · فاز ۵: `/api/v1/threat-intel`، `/api/v1/compliance/report`، `/api/v1/yara/rules`.

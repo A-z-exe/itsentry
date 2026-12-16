@@ -2,7 +2,7 @@
 
 **EDR + SIEM + Honeypot** برای شبکه‌های سازمانی کوچک و متوسط (زیر ~۵۰ سیستم).
 
-- **Agent** (`agent/sentinel_agent`): پایش شبکه و پروسه‌ها روی سیستم کارکنان (فازهای بعد: FIM، Honeypot، Remote Control)
+- **Agent** (`agent/sentinel_agent`): پایش شبکه و پروسه‌ها، File Integrity Monitor (watchdog + sha256)، Honeypot داخلی (22/23/445/3389) و تشخیص Port Scan (فازهای بعد: Remote Control)
 - **Manager** (`manager/backend` + `manager/frontend`): FastAPI + PostgreSQL + Redis + داشبورد React (فارسی/RTL) + موتور هشدار تلگرام
 - **میراث itsentry**: سرور MQTT، Agentهای C#/Python و Honeypot قبلی در `server/`، `agent-win/`، `agent-posix/`، `honeypot/` حفظ شده‌اند (پروفایل `legacy` در داکر).
 
@@ -14,7 +14,7 @@
 |---|---|---|---|
 | ۰ | Bootstrap (اسکلت، بکاپ، مستندات، CI) | ✅ کامل | `v0.0.1-bootstrap` |
 | ۱ | MVP (Agent پایه + REST API + JWT + Dashboard + Telegram) | ✅ کامل | `v0.1.0-mvp` |
-| ۲ | Detection (Rule Engine + FIM + Honeypot) | ⬜ | `v0.2.0-detection` |
+| ۲ | Detection (Rule Engine + FIM + Honeypot) | ✅ کامل | `v0.2.0-detection` |
 | ۳ | AI (Assistant + Anomaly Detection) | ⬜ | `v0.3.0-ai` |
 | ۴ | Response (Remote Control + Playbook + Audit) | ⬜ | `v0.4.0-response` |
 | ۵ | Advanced (Threat Intel + YARA + SOAR + Compliance) | ⬜ | `v1.0.0` |
@@ -27,15 +27,16 @@
 ┌──────────────────────── Manager (سرور مرکزی) ────────────────────────┐
 │  FastAPI (backend) ── PostgreSQL ── Redis                            │
 │    │ JWT (کاربران) + Agent JWT / X-Agent-Key (Agentها)               │
-│    │ Alert Engine ──► Telegram Bot (dry-run قابل تست)                │
+│    │ Rule Engine (YAML/JSON، CRUD API) ──► Alert Engine              │
+│    │        └──► Telegram Bot (dry-run قابل تست)                     │
 │  React + Vite + Tailwind Dashboard (RTL فارسی)                       │
 └───────────────────────────▲──────────────────────────────────────────┘
                             │ HTTPS/JSON (REST) [mTLS اختیاری]
 ┌───────────────────────────┴──────────────────────────────────────────┐
 │  agent/sentinel_agent (Python): heartbeat · network_monitor ·        │
-│  process_monitor · sender دسته‌ای با retry/backoff (REST + Agent JWT) │
-│  [فاز ۲+] file_integrity · honeypot · access_logger                  │
-│  [فاز ۴+] remote_control · screen_view                               │
+│  process_monitor · file_integrity (FIM) · honeypot · port_scan ·     │
+│  sender دسته‌ای با retry/backoff (REST + Agent JWT)                   │
+│  [فاز ۴+] remote_control · screen_view · access_logger               │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -46,18 +47,18 @@
 ```
 sentinel (itsentry)/
 ├── agent/                 # Agent جدید Sentinel (Python، REST/JWT)
-│   ├── sentinel_agent/    # main.py، config.py، modules/ (network/process)، utils/ (api_client، logging)
+│   ├── sentinel_agent/    # main.py، config.py، modules/ (network/process/file_integrity/honeypot/port_scan)، utils/ (api_client، logging)
 │   ├── config.example.yaml
 │   ├── Dockerfile
 │   └── tests/
 ├── manager/
-│   ├── backend/           # FastAPI، SQLAlchemy، Alembic (alembic/versions)، engines/، services/، tests/
-│   ├── frontend/          # React + Vite + TypeScript + Tailwind (صفحات Dashboard، Agents، Events، Alerts)
+│   ├── backend/           # FastAPI، SQLAlchemy، Alembic (alembic/versions)، engines/ (rule_engine + default_rules.yaml)، services/، tests/
+│   ├── frontend/          # React + Vite + TypeScript + Tailwind (صفحات Dashboard، Agents، Events، Alerts، Rules)
 │   └── docker-compose.yml # استک مستقل Manager: postgres، redis، backend، frontend
 ├── server/                # (legacy) سرور MQTT itsentry
 ├── agent-win/ agent-posix/ honeypot/ schema/   # (legacy) حفظ‌شده
 ├── docs/                  # ARCHITECTURE.md، API.md، SECURITY.md
-├── scripts/               # backup.sh، backup.ps1، deploy.sh، e2e_mvp.py
+├── scripts/               # backup.sh، backup.ps1، deploy.sh، e2e_mvp.py، e2e_detection.py
 ├── .github/workflows/     # CI (backend، agent، frontend)
 ├── PROGRESS.md · TEST_CHECKLIST.html · CHANGELOG.md · README.md
 ├── .env.example           # همه متغیرهای محیطی (بدون secret واقعی)
@@ -93,6 +94,15 @@ scripts/deploy.sh          # postgres + redis + backend + frontend
 - **Dashboard**: صفحه ورود، داشبورد آماری با تایم‌لاین ۲۴ ساعته، لیست Agentها با فیلتر وضعیت/جستجو، جزئیات Agent (رویدادها و هشدارهای باز)، رویدادها با فیلتر و صفحه‌بندی، هشدارها با فیلتر سطح/دسته/وضعیت و تأیید هشدار.
 - قرارداد کامل API: [`docs/API.md`](docs/API.md).
 
+## قابلیت‌های فاز ۲ (Detection)
+
+- **Rule Engine قابل تنظیم**: قوانین در `app/engines/default_rules.yaml` و جدول `rules` (مهاجرت `0002_rules`). دو نوع قانون: `match` (شرط‌های AND با ۱۶ عملگر) و `threshold` (پنجره لغزان با `distinct`/`count`/`sum`). CRUD کامل از طریق `/api/v1/rules` به‌همراه `export`/`import` (YAML/JSON) و `reset` به پیش‌فرض‌ها؛ هر تغییر بلافاصله در موتور تشخیص hot reload می‌شود. هفت قانون پیش‌فرض: `SENSITIVE_FILE_CHANGE` (critical)، `FIM_VIOLATION` (high)، `SUSPICIOUS_PROC` (medium)، `HONEYPOT_TOUCHED` (critical)، `PANEL_ACCESS_ATTEMPT` (critical)، `PORT_SCAN` (high، > ۱۰ پورت متمایز در ۵ ثانیه از یک مبدأ)، `TRAFFIC_SPIKE` (warning).
+- **File Integrity Monitor (Agent)**: baseline SHA-256 از مسیرهای `fim_paths`، پایش با `watchdog` و fallback خودکار به polling، debounce، رویدادهای `created/modified/deleted` با هش قبلی/جدید و پرچم `sensitive` برای مسیرهای حساس (`/etc`، `/usr/bin`، `/usr/sbin`، `/bin`، `/sbin` و معادل‌های ویندوز).
+- **Honeypot (Agent)**: listenerهای جعلی TCP روی پورت‌های 22 (SSH)، 23 (Telnet)، 445 (SMB)، 3389 (RDP) با banner، ضبط حداکثر ۵۱۲ بایت ورودی مهاجم، استخراج نام کاربری و ارسال `honeypot.touch` (port, service, source_ip, source_port, banner, bytes, username).
+- **Port Scan Detection**: جمع‌آوری اتصال‌های فعال و ارسال `network.connection` برای هر `(source_ip, port)` تازه؛ قانون آستانه‌ای `port-scan` تشخیص «بیش از ۱۰ پورت در ۵ ثانیه» را سمت سرور انجام می‌دهد.
+- **Dashboard**: صفحه جدید «قوانین» (`/rules`) برای مشاهده/فیلتر/جستجو، ایجاد و ویرایش فرمی قوانین match و threshold، فعال/غیرفعال‌سازی سریع (PATCH)، حذف با تأیید، بازگردانی پیش‌فرض‌ها و پنل export/import با کپی و بارگذاری متن YAML/JSON؛ صفحه هشدارها با سطح‌بندی رنگی زرد/نارنجی/قرمز (medium = زرد، high = نارنجی، critical = قرمز).
+- **ابزار E2E**: `scripts/e2e_detection.py` سناریوی کامل «فایل حساس → تغییر FIM → honeypot → port scan → CRUD قوانین و hot reload → هشدارهای داشبورد» را با سرور و Agent واقعی تست می‌کند.
+
 ## اجرا در حالت توسعه (بدون Docker)
 
 ```bash
@@ -127,6 +137,8 @@ cd manager/frontend && npm test -- --run && npm run build
 # E2E (Agent → Manager → Alert Engine → Telegram dry-run → Dashboard APIs)
 # سرور واقعی uvicorn + پردازه واقعی Agent روی پورت موقت و SQLite موقت اجرا می‌شود (بدون نیاز به Docker یا تلگرام واقعی)
 manager/backend/.venv/Scripts/python scripts/e2e_mvp.py     # لینوکس/مک: manager/backend/.venv/bin/python scripts/e2e_mvp.py
+# E2E تشخیص (فاز ۲): FIM حساس/عادی → Honeypot → Port Scan → CRUD قوانین → هشدارهای داشبورد
+manager/backend/.venv/Scripts/python scripts/e2e_detection.py
 ```
 
 - در CI (`.github/workflows/ci.yml`): برای هر سه بخش lint/format check، تست‌ها (با coverage) و build فرانت اجرا می‌شود.
