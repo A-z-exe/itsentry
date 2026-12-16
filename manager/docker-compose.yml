@@ -1,0 +1,115 @@
+# Sentinel Manager — standalone stack for the backend + dashboard.
+# Usage (from manager/):
+#   docker compose up -d --build
+#   docker compose --profile ai up -d     # also start Ollama (Phase 3)
+# For production override SENTINEL_JWT_SECRET, SENTINEL_ADMIN_PASSWORD,
+# SENTINEL_AGENT_API_KEY and database credentials via environment or ./.env.
+name: sentinel-manager
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-sentinel}
+      POSTGRES_USER: ${POSTGRES_USER:-sentinel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-in-production}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sentinel} -d ${POSTGRES_DB:-sentinel}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks: [sentinel]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks: [sentinel]
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      SENTINEL_ENV: ${SENTINEL_ENV:-development}
+      SENTINEL_LOG_LEVEL: ${SENTINEL_LOG_LEVEL:-INFO}
+      SENTINEL_DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-sentinel}:${POSTGRES_PASSWORD:-change-me-in-production}@postgres:5432/${POSTGRES_DB:-sentinel}
+      SENTINEL_REDIS_URL: redis://redis:6379/0
+      SENTINEL_JWT_SECRET: ${SENTINEL_JWT_SECRET:-dev-only-change-me-0123456789abcdef0123456789abcdef}
+      SENTINEL_JWT_ALGORITHM: ${SENTINEL_JWT_ALGORITHM:-HS256}
+      SENTINEL_ACCESS_TOKEN_EXPIRE_MINUTES: ${SENTINEL_ACCESS_TOKEN_EXPIRE_MINUTES:-60}
+      SENTINEL_ADMIN_USERNAME: ${SENTINEL_ADMIN_USERNAME:-admin}
+      SENTINEL_ADMIN_PASSWORD: ${SENTINEL_ADMIN_PASSWORD:-change-me-admin-password}
+      SENTINEL_AGENT_API_KEY: ${SENTINEL_AGENT_API_KEY:-dev-agent-key-change-me}
+      SENTINEL_TELEGRAM_BOT_TOKEN: ${SENTINEL_TELEGRAM_BOT_TOKEN:-}
+      SENTINEL_TELEGRAM_CHAT_ID: ${SENTINEL_TELEGRAM_CHAT_ID:-}
+      SENTINEL_TELEGRAM_DRY_RUN: ${SENTINEL_TELEGRAM_DRY_RUN:-true}
+      SENTINEL_HEARTBEAT_TIMEOUT_SEC: ${SENTINEL_HEARTBEAT_TIMEOUT_SEC:-120}
+      SENTINEL_SWEEPER_INTERVAL_SEC: ${SENTINEL_SWEEPER_INTERVAL_SEC:-30}
+      SENTINEL_TRAFFIC_SPIKE_MB_MIN: ${SENTINEL_TRAFFIC_SPIKE_MB_MIN:-100}
+      SENTINEL_TRAFFIC_WINDOW_SEC: ${SENTINEL_TRAFFIC_WINDOW_SEC:-60}
+      SENTINEL_ALERT_COOLDOWN_SEC: ${SENTINEL_ALERT_COOLDOWN_SEC:-60}
+      SENTINEL_SUSPICIOUS_PROCESSES: ${SENTINEL_SUSPICIOUS_PROCESSES:-powershell.exe,powershell,mshta.exe,certutil.exe,wscript.exe,cscript.exe,nc.exe,ncat,mimikatz.exe}
+      SENTINEL_CORS_ORIGINS: ${SENTINEL_CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      SENTINEL_OLLAMA_URL: ${SENTINEL_OLLAMA_URL:-http://ollama:11434}
+      SENTINEL_OLLAMA_MODEL: ${SENTINEL_OLLAMA_MODEL:-qwen2.5:7b}
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    networks: [sentinel]
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [sentinel]
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama:/root/.ollama
+    restart: unless-stopped
+    networks: [sentinel]
+
+volumes:
+  pgdata:
+  redisdata:
+  ollama:
+
+networks:
+  sentinel:
+    driver: bridge
