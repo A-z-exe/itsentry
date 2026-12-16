@@ -32,6 +32,28 @@ DEFAULT_SUSPICIOUS_PROCESSES: list[str] = [
     "mimikatz.exe",
 ]
 
+DEFAULT_FIM_PATHS: list[str] = [
+    "/etc",
+    "/usr/bin",
+    "/usr/sbin",
+    "/bin",
+    "/sbin",
+    "C:\\Windows\\System32\\drivers\\etc",
+    "C:\\Windows\\System32\\config",
+]
+
+DEFAULT_FIM_SENSITIVE_PATTERNS: list[str] = [
+    "/etc",
+    "/usr/bin",
+    "/usr/sbin",
+    "/bin",
+    "/sbin",
+    "c:/windows/system32/config",
+    "c:/windows/system32/drivers/etc",
+]
+
+DEFAULT_HONEYPOT_PORTS: list[int] = [22, 23, 445, 3389]
+
 ENV_OVERRIDES: dict[str, str] = {
     "SENTINEL_MANAGER_URL": "manager_url",
     "SENTINEL_AGENT_API_KEY": "api_key",
@@ -39,7 +61,13 @@ ENV_OVERRIDES: dict[str, str] = {
     "SENTINEL_VERIFY_TLS": "verify_tls",
     "SENTINEL_LOG_LEVEL": "log_level",
     "SENTINEL_HEARTBEAT_INTERVAL_SEC": "heartbeat_interval_sec",
+    "SENTINEL_FIM_ENABLED": "fim_enabled",
+    "SENTINEL_HONEYPOT_ENABLED": "honeypot_enabled",
+    "SENTINEL_HONEYPOT_PORTS": "honeypot_ports",
+    "SENTINEL_PORT_SCAN_ENABLED": "port_scan_enabled",
 }
+
+_BOOL_FIELDS = {"verify_tls", "fim_enabled", "honeypot_enabled", "port_scan_enabled"}
 
 
 def sanitize_host_id(value: str) -> str:
@@ -69,6 +97,27 @@ class AgentConfig(BaseModel):
     heartbeat_interval_sec: float = 30.0
     network_interval_sec: float = 15.0
     process_interval_sec: float = 20.0
+
+    # Phase 2: File Integrity Monitor (watchdog + sha256).
+    fim_enabled: bool = True
+    fim_paths: list[str] = Field(default_factory=lambda: list(DEFAULT_FIM_PATHS))
+    fim_sensitive_patterns: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_FIM_SENSITIVE_PATTERNS)
+    )
+    fim_baseline_file: str | None = None
+    fim_interval_sec: float = 30.0
+    fim_debounce_sec: float = 0.5
+
+    # Phase 2: Honeypot fake listeners (SSH, Telnet, SMB, RDP).
+    honeypot_enabled: bool = True
+    honeypot_host: str = "0.0.0.0"
+    honeypot_ports: list[int] = Field(default_factory=lambda: list(DEFAULT_HONEYPOT_PORTS))
+
+    # Phase 2: Port-scan detection (> N distinct ports within a window).
+    port_scan_enabled: bool = True
+    port_scan_threshold_ports: int = Field(default=10, ge=1, le=65535)
+    port_scan_window_sec: float = 5.0
+    port_scan_interval_sec: float = 2.0
 
     batch_size: int = 20
     flush_interval_sec: float = 3.0
@@ -117,11 +166,51 @@ class AgentConfig(BaseModel):
         "process_interval_sec",
         "flush_interval_sec",
         "request_timeout_sec",
+        "fim_interval_sec",
+        "port_scan_window_sec",
+        "port_scan_interval_sec",
     )
     @classmethod
     def _validate_positive_interval(cls, value: float) -> float:
         if value <= 0:
             raise ValueError("interval values must be greater than zero")
+        return value
+
+    @field_validator("fim_debounce_sec")
+    @classmethod
+    def _validate_non_negative_debounce(cls, value: float) -> float:
+        if value < 0:
+            raise ValueError("fim_debounce_sec must not be negative")
+        return value
+
+    @field_validator("honeypot_ports", mode="before")
+    @classmethod
+    def _coerce_honeypot_ports(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            items = [item.strip() for item in value.split(",") if item.strip()]
+        elif isinstance(value, (list, tuple, set)):
+            items = list(value)
+        else:
+            return value
+        ports: list[int] = []
+        for item in items:
+            try:
+                port = int(item)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("honeypot_ports must contain integers") from exc
+            if not 1 <= port <= 65535:
+                raise ValueError("honeypot ports must be between 1 and 65535")
+            if port not in ports:
+                ports.append(port)
+        return ports
+
+    @field_validator("fim_paths", "fim_sensitive_patterns", mode="before")
+    @classmethod
+    def _coerce_path_list(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        if isinstance(value, (list, tuple)):
+            return [str(item).strip() for item in value if str(item).strip()]
         return value
 
     @field_validator("batch_size")
@@ -142,7 +231,7 @@ class AgentConfig(BaseModel):
 
 
 def _coerce_env_value(field_name: str, raw: str) -> Any:
-    if field_name in {"verify_tls"}:
+    if field_name in _BOOL_FIELDS:
         return raw.strip().lower() in {"1", "true", "yes", "on"}
     if field_name in {"heartbeat_interval_sec"}:
         return float(raw)

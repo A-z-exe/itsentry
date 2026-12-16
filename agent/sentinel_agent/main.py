@@ -26,7 +26,13 @@ import psutil
 
 from sentinel_agent import __version__
 from sentinel_agent.config import AgentConfig, load_config
-from sentinel_agent.modules import network_monitor, process_monitor
+from sentinel_agent.modules import (
+    file_integrity,
+    honeypot,
+    network_monitor,
+    port_scan,
+    process_monitor,
+)
 from sentinel_agent.utils.api_client import ApiClient, ApiError
 from sentinel_agent.utils.logging import configure_logging
 
@@ -86,12 +92,18 @@ class AgentApp:
         client: ApiClient | None = None,
         network_collector: Any = None,
         process_collector: Any = None,
+        fim_collector: Any = None,
+        honeypot_server: Any = None,
+        connection_provider: Any = None,
     ) -> None:
         self.config = config
         self._owns_client = client is None
         self.client = client or ApiClient(config)
         self._network_collector = network_collector or network_monitor.collect_network_sample
         self._process_collector = process_collector or process_monitor.collect_processes
+        self._fim_collector = fim_collector
+        self._honeypot_server = honeypot_server
+        self._connection_provider = connection_provider
 
         self.stop_event = threading.Event()
         self._ready = threading.Event()  # set once a heartbeat succeeded
@@ -185,6 +197,15 @@ class AgentApp:
             collector=lambda processes: self._process_collector(processes),
         )
 
+    def _fim_loop(self) -> None:
+        file_integrity.run(self.config, self.emit, self.stop_event, collector=self._fim_collector)
+
+    def _honeypot_loop(self) -> None:
+        honeypot.run(self.config, self.emit, self.stop_event, honeypot=self._honeypot_server)
+
+    def _port_scan_loop(self) -> None:
+        port_scan.run(self.config, self.emit, self.stop_event, provider=self._connection_provider)
+
     def _send_batch(self, batch: list[dict[str, Any]]) -> bool:
         """Deliver one batch; return True when it is done or permanently rejected."""
         attempt = 0
@@ -270,6 +291,9 @@ class AgentApp:
             threading.Thread(target=self._sender_loop, name="sender", daemon=True),
             threading.Thread(target=self._network_loop, name="network", daemon=True),
             threading.Thread(target=self._process_loop, name="process", daemon=True),
+            threading.Thread(target=self._fim_loop, name="fim", daemon=True),
+            threading.Thread(target=self._honeypot_loop, name="honeypot", daemon=True),
+            threading.Thread(target=self._port_scan_loop, name="port-scan", daemon=True),
         ]
         for thread in self._threads:
             thread.start()

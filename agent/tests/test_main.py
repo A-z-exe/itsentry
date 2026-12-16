@@ -77,6 +77,10 @@ def fast_config(**overrides: Any) -> AgentConfig:
         "flush_interval_sec": 0.01,
         "batch_size": 2,
         "request_timeout_sec": 1.0,
+        # Phase 2 collectors are disabled here; dedicated tests cover them.
+        "fim_enabled": False,
+        "honeypot_enabled": False,
+        "port_scan_enabled": False,
     }
     base.update(overrides)
     return AgentConfig(**base)
@@ -325,7 +329,77 @@ def test_start_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(main_module.threading, "Thread", NoopThread)
     app = AgentApp(fast_config(), client=FakeClient())
     app.start()
-    assert len(created) == 4
+    assert len(created) == 7
+    assert {"fim", "honeypot", "port-scan"} <= set(created)
     assert app._threads
     app.start()
-    assert len(created) == 4
+    assert len(created) == 7
+
+
+def test_phase2_loops_forward_events_to_queue() -> None:
+    class FakeFim:
+        using_watchdog = False
+
+        def __init__(self) -> None:
+            self.prepared = False
+            self.stopped = False
+
+        def prepare(self) -> None:
+            self.prepared = True
+
+        def poll(self) -> list[dict[str, Any]]:
+            return [{"path": "/etc/passwd", "action": "modified", "sensitive": True}]
+
+        def stop(self) -> None:
+            self.stopped = True
+
+    calls = {"n": 0}
+
+    def provider() -> list[dict[str, Any]]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return [
+                {"source_ip": "10.0.0.9", "port": 1000 + index, "direction": "inbound"}
+                for index in range(12)
+            ]
+        return []
+
+    fim = FakeFim()
+    config = fast_config(
+        fim_enabled=True,
+        fim_interval_sec=0.01,
+        port_scan_enabled=True,
+        port_scan_interval_sec=0.01,
+    )
+    app = AgentApp(
+        config,
+        client=FakeClient(),
+        fim_collector=fim,
+        connection_provider=provider,
+    )
+    fim_thread = threading.Thread(target=app._fim_loop, name="fim-test")
+    scan_thread = threading.Thread(target=app._port_scan_loop, name="scan-test")
+    fim_thread.start()
+    scan_thread.start()
+    assert wait_for(lambda: app.pending_count() >= 13)
+    app.stop()
+    fim_thread.join(timeout=2.0)
+    scan_thread.join(timeout=2.0)
+    assert fim.prepared and fim.stopped
+    events = app._drain(100)
+    kinds = [event["type"] for event in events]
+    assert kinds.count("fim.event") >= 1
+    connections = [event["payload"] for event in events if event["type"] == "network.connection"]
+    assert len(connections) == 12
+    assert connections[-1]["scan_detected"] is True
+
+    # Disabled modules simply wait for stop without touching their collectors.
+    for name in ("_fim_loop", "_honeypot_loop", "_port_scan_loop"):
+        idle = AgentApp(fast_config(), client=FakeClient())
+        thread = threading.Thread(target=getattr(idle, name))
+        thread.start()
+        time.sleep(0.02)
+        assert thread.is_alive()
+        idle.stop()
+        thread.join(timeout=2.0)
+        assert not thread.is_alive()

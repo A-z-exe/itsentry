@@ -1,7 +1,9 @@
 # Sentinel Agent configuration (copy to config.yaml and adjust).
 # Environment variables override values here:
 #   SENTINEL_MANAGER_URL, SENTINEL_AGENT_API_KEY, SENTINEL_HOST_ID,
-#   SENTINEL_VERIFY_TLS, SENTINEL_LOG_LEVEL, SENTINEL_HEARTBEAT_INTERVAL_SEC
+#   SENTINEL_VERIFY_TLS, SENTINEL_LOG_LEVEL, SENTINEL_HEARTBEAT_INTERVAL_SEC,
+#   SENTINEL_FIM_ENABLED, SENTINEL_HONEYPOT_ENABLED, SENTINEL_HONEYPOT_PORTS,
+#   SENTINEL_PORT_SCAN_ENABLED
 
 manager_url: "http://localhost:8000"
 api_key: "change-me-agent-api-key"
@@ -27,6 +29,33 @@ suspicious_processes:
   - nc.exe
   - ncat
   - mimikatz.exe
+
+# Phase 2: File Integrity Monitor (watchdog + sha256 baseline)
+fim_enabled: true
+fim_paths:
+  - "/etc"
+  - "C:\\Windows\\System32\\drivers\\etc"
+# Paths/patterns flagged sensitive -> SENSITIVE_FILE_CHANGE instead of FIM_VIOLATION.
+# Defaults: /etc, /usr/bin, /usr/sbin, /bin, /sbin,
+#           c:/windows/system32/config, c:/windows/system32/drivers/etc
+# fim_sensitive_patterns:
+#   - "/etc"
+#   - "c:/windows/system32/config"
+# Optional JSON file to persist the hash baseline between restarts
+# fim_baseline_file: "C:\\ProgramData\\Sentinel\\fim_baseline.json"
+fim_interval_sec: 30
+fim_debounce_sec: 0.5
+
+# Phase 2: Honeypot fake listeners (SSH, Telnet, SMB, RDP)
+honeypot_enabled: true
+honeypot_host: "0.0.0.0"
+honeypot_ports: [22, 23, 445, 3389]
+
+# Phase 2: Port-scan detection (> N distinct ports within a window)
+port_scan_enabled: true
+port_scan_threshold_ports: 10
+port_scan_window_sec: 5
+port_scan_interval_sec: 2
 
 # Transport security
 verify_tls: true

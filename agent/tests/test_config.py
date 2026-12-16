@@ -143,3 +143,86 @@ def test_verify_tls_env_truthy() -> None:
     for raw in ("1", "true", "YES", "on"):
         assert load_config(env={"SENTINEL_VERIFY_TLS": raw}).verify_tls is True
     assert load_config(env={"SENTINEL_VERIFY_TLS": "0"}).verify_tls is False
+
+
+def test_phase2_detection_defaults() -> None:
+    config = AgentConfig(api_key="k")
+    assert config.fim_enabled is True
+    assert config.honeypot_enabled is True
+    assert config.honeypot_ports == [22, 23, 445, 3389]
+    assert config.honeypot_host == "0.0.0.0"
+    assert config.port_scan_enabled is True
+    assert config.port_scan_threshold_ports == 10
+    assert config.port_scan_window_sec == 5.0
+    assert config.port_scan_interval_sec == 2.0
+    assert config.fim_debounce_sec == 0.5
+    assert any("/etc" in path for path in config.fim_paths)
+    assert any("etc" in pattern for pattern in config.fim_sensitive_patterns)
+    assert config.fim_baseline_file is None
+
+
+def test_phase2_env_overrides() -> None:
+    config = load_config(
+        env={
+            "SENTINEL_FIM_ENABLED": "false",
+            "SENTINEL_HONEYPOT_ENABLED": "yes",
+            "SENTINEL_HONEYPOT_PORTS": "2222, 2223,2222",
+            "SENTINEL_PORT_SCAN_ENABLED": "0",
+        }
+    )
+    assert config.fim_enabled is False
+    assert config.honeypot_enabled is True
+    assert config.honeypot_ports == [2222, 2223]
+    assert config.port_scan_enabled is False
+
+
+def test_phase2_honeypot_ports_coercion_and_validation() -> None:
+    from_tuple = AgentConfig(api_key="k", honeypot_ports=(22, "23", 22))
+    assert from_tuple.honeypot_ports == [22, 23]
+    from_set = AgentConfig(api_key="k", honeypot_ports={3389})
+    assert from_set.honeypot_ports == [3389]
+    from_csv = AgentConfig(api_key="k", honeypot_ports=" 22 ,, 445 ")
+    assert from_csv.honeypot_ports == [22, 445]
+    with pytest.raises(ValidationError):
+        AgentConfig(api_key="k", honeypot_ports=22)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        AgentConfig(api_key="k", honeypot_ports=["abc"])
+    for bad_port in (0, 65536):
+        with pytest.raises(ValidationError):
+            AgentConfig(api_key="k", honeypot_ports=[bad_port])
+
+
+def test_phase2_path_list_coercion() -> None:
+    from_csv = AgentConfig(api_key="k", fim_paths=" /etc , , /var/www ")
+    assert from_csv.fim_paths == ["/etc", "/var/www"]
+    from_tuple = AgentConfig(api_key="k", fim_sensitive_patterns=("/etc", " ", " C:\\Secret "))
+    assert from_tuple.fim_sensitive_patterns == ["/etc", "C:\\Secret"]
+    with pytest.raises(ValidationError):
+        AgentConfig(api_key="k", fim_paths=123)  # type: ignore[arg-type]
+    assert AgentConfig(api_key="k", fim_paths=[]).fim_paths == []
+
+
+@pytest.mark.parametrize(
+    "field", ["fim_interval_sec", "port_scan_window_sec", "port_scan_interval_sec"]
+)
+def test_phase2_intervals_must_be_positive(field: str) -> None:
+    with pytest.raises(ValidationError):
+        AgentConfig(api_key="k", **{field: 0})
+
+
+def test_phase2_debounce_and_threshold_validation() -> None:
+    with pytest.raises(ValidationError):
+        AgentConfig(api_key="k", fim_debounce_sec=-0.1)
+    assert AgentConfig(api_key="k", fim_debounce_sec=0).fim_debounce_sec == 0.0
+    for bad in (0, 65536):
+        with pytest.raises(ValidationError):
+            AgentConfig(api_key="k", port_scan_threshold_ports=bad)
+
+
+def test_example_config_file_is_valid() -> None:
+    example = Path(__file__).resolve().parents[1] / "config.example.yaml"
+    config = load_config(example, env={})
+    assert config.api_key
+    assert config.honeypot_ports == [22, 23, 445, 3389]
+    assert config.port_scan_threshold_ports == 10
+    assert config.fim_enabled is True
