@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 
 from app import __version__
-from app.api import agents, alerts, auth, events, rules, stats
+from app.api import agents, ai, alerts, auth, events, rules, stats
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.core.security import hash_password
@@ -21,6 +21,9 @@ from app.engines.alert_engine import build_engine_from_settings
 from app.models.user import User
 from app.schemas import HealthResponse
 from app.services.agent_service import sweep_offline_agents
+from app.services.ai_service import DailyReportScheduler
+from app.services.anomaly_service import scan_anomalies
+from app.services.llm import build_llm_client
 from app.services.rule_service import seed_default_rules, sync_engine_rules
 from app.services.telegram import TelegramNotifier
 
@@ -72,6 +75,41 @@ def _sweep_once(timeout_sec: int) -> int:
         return sweep_offline_agents(db, timeout_sec)
 
 
+async def _anomaly_sweeper(app: FastAPI, interval_sec: int) -> None:
+    """Periodically scan stored ``network.sample`` events for traffic anomalies."""
+    while True:
+        await asyncio.sleep(max(1, interval_sec))
+        try:
+            cfg: Settings = app.state.settings
+            if not cfg.anomaly_enabled:
+                continue
+            with SessionLocal() as db:
+                summary = await scan_anomalies(db, settings=cfg, notifier=app.state.notifier)
+            if summary.anomalies_created:
+                logger.info(
+                    "Anomaly scan created alerts",
+                    extra={
+                        "extra_fields": {
+                            "anomalies": summary.anomalies_created,
+                            "hosts": summary.hosts_scanned,
+                        }
+                    },
+                )
+        except Exception:  # pragma: no cover - defensive background loop
+            logger.exception("Anomaly scan iteration failed")
+
+
+async def _daily_report_loop(app: FastAPI, scheduler: DailyReportScheduler, check_sec: int) -> None:
+    """Periodically check whether the daily report is due and send it."""
+    while True:
+        await asyncio.sleep(max(1, check_sec))
+        try:
+            scheduler.notifier = app.state.notifier
+            await scheduler.maybe_send_daily_report()
+        except Exception:  # pragma: no cover - defensive background loop
+            logger.exception("Daily report iteration failed")
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build and configure the FastAPI application."""
     cfg = settings or get_settings()
@@ -87,12 +125,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sweeper = asyncio.create_task(
             _offline_sweeper(cfg.sweeper_interval_sec, cfg.heartbeat_timeout_sec)
         )
+        anomaly_task = asyncio.create_task(_anomaly_sweeper(app, cfg.anomaly_interval_sec))
+        scheduler = DailyReportScheduler(
+            settings=cfg,
+            session_factory=SessionLocal,
+            llm_factory=lambda: app.state.llm,
+            notifier=app.state.notifier,
+        )
+        report_task = asyncio.create_task(
+            _daily_report_loop(app, scheduler, cfg.daily_report_check_sec)
+        )
+        tasks = (sweeper, anomaly_task, report_task)
         try:
             yield
         finally:
-            sweeper.cancel()
-            with suppress(asyncio.CancelledError):
-                await sweeper
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with suppress(asyncio.CancelledError):
+                    await task
 
     app = FastAPI(
         title="Sentinel Manager API",
@@ -103,6 +154,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = cfg
     app.state.alert_engine = build_engine_from_settings(cfg)
     app.state.notifier = TelegramNotifier(cfg)
+    app.state.llm = build_llm_client(cfg)
 
     app.add_middleware(
         CORSMiddleware,
@@ -119,6 +171,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(alerts.router)
     app.include_router(rules.router)
     app.include_router(stats.router)
+    app.include_router(ai.router)
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:

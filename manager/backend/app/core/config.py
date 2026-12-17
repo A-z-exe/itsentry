@@ -50,8 +50,48 @@ class Settings(BaseSettings):
         "mimikatz.exe"
     )
 
+    # AI assistant (Phase 3). Provider is one of: disabled, openai, ollama.
+    ai_provider: str = "disabled"
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = "gpt-4o-mini"
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "llama3.1"
+    ai_timeout_sec: float = 30.0
+    ai_max_tokens: int = 600
+    ai_temperature: float = 0.2
+
+    # Traffic anomaly detection (Phase 3). Method: zscore, isolation_forest, hybrid.
+    anomaly_enabled: bool = True
+    anomaly_method: str = "hybrid"
+    anomaly_interval_sec: int = 60
+    anomaly_min_samples: int = 12
+    anomaly_zscore_threshold: float = 3.5
+    anomaly_lookback_hours: int = 24
+    anomaly_max_samples: int = 500
+    anomaly_baseline_max: int = 200
+
+    # Daily report scheduler (Phase 3).
+    daily_report_enabled: bool = False
+    daily_report_hour_utc: int = 7
+    daily_report_check_sec: int = 300
+
     # Misc
     cors_origins: str = "http://localhost:3000,http://localhost:5173"
+
+    @property
+    def ai_provider_name(self) -> str:
+        """Normalised AI provider name (``disabled``/``openai``/``ollama``)."""
+        return self.ai_provider.strip().lower()
+
+    @property
+    def ai_enabled(self) -> bool:
+        return self.ai_provider_name in {"openai", "ollama"}
+
+    @property
+    def anomaly_method_name(self) -> str:
+        """Normalised anomaly detection method."""
+        return self.anomaly_method.strip().lower()
 
     @property
     def cors_origin_list(self) -> list[str]:

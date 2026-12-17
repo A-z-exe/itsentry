@@ -2,7 +2,7 @@
 
 import json
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -274,3 +274,90 @@ class HealthResponse(BaseModel):
     version: str
     database: str
     telegram: str
+
+
+# --------------------------------------------------------------------------- ai
+class IncidentSummaryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    force: bool = False
+
+
+class IncidentSummaryResponse(BaseModel):
+    alert_id: str
+    summary: str
+    provider: str
+    model: str
+    cached: bool
+    events_considered: int
+    generated_at: datetime
+
+
+class AnomalyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event_id: int
+    host_id: str
+    ts: datetime
+    detected_at: datetime
+    method: str
+    score: float
+    features: dict[str, Any]
+    reasons: list[str]
+    alert_id: str | None
+
+
+class AnomalyListResponse(BaseModel):
+    items: list[AnomalyOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class AnomalyScanResponse(BaseModel):
+    hosts_scanned: int
+    scanned_events: int
+    anomalies_created: int
+    alerts_created: int
+
+
+class AIStatusResponse(BaseModel):
+    provider: str
+    enabled: bool
+    model: str | None
+    base_url: str | None
+    api_key_configured: bool
+    anomaly: dict[str, Any]
+    daily_report: dict[str, Any]
+
+
+class ChatMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class ChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=1, max_length=4000)
+    history: list[ChatMessage] = Field(default_factory=list, max_length=20)
+    use_context: bool = True
+
+
+class ChatResponse(BaseModel):
+    reply: str
+    provider: str
+    model: str
+    used_context: bool
+
+
+class DailyReportOut(BaseModel):
+    date: date
+    generated_at: datetime
+    provider: str
+    model: str
+    narrative: str
+    stats: dict[str, Any]

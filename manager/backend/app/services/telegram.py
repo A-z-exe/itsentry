@@ -83,22 +83,15 @@ class TelegramNotifier:
             return "disabled"
         return "dry_run" if self._settings.telegram_dry_run else "configured"
 
-    async def send_alert(self, alert: Any) -> str:
-        """Send (or dry-run) an alert; always returns a notification status."""
-        text = format_alert_message(alert)
+    async def send_text(self, text: str, *, extra: dict[str, Any] | None = None) -> str:
+        """Send (or dry-run) a plain-text message; always returns a status string."""
+        fields = dict(extra or {})
         if not self.configured:
             return STATUS_SKIPPED
         if self._settings.telegram_dry_run:
             logger.info(
-                "Telegram dry-run: alert not sent",
-                extra={
-                    "extra_fields": {
-                        "alert_id": alert.id,
-                        "category": alert.category,
-                        "severity": alert.severity,
-                        "host_id": alert.host_id,
-                    }
-                },
+                "Telegram dry-run: message not sent",
+                extra={"extra_fields": {**fields, "chars": len(text)}},
             )
             return STATUS_DRY_RUN
 
@@ -114,18 +107,25 @@ class TelegramNotifier:
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning(
                 "Telegram send failed",
-                extra={"extra_fields": {"alert_id": alert.id, "error": type(exc).__name__}},
+                extra={"extra_fields": {**fields, "error": type(exc).__name__}},
             )
             return STATUS_FAILED
         if not ok:
             logger.warning(
                 "Telegram API rejected message",
-                extra={
-                    "extra_fields": {
-                        "alert_id": alert.id,
-                        "status_code": response.status_code,
-                    }
-                },
+                extra={"extra_fields": {**fields, "status_code": response.status_code}},
             )
             return STATUS_FAILED
         return STATUS_SENT
+
+    async def send_alert(self, alert: Any) -> str:
+        """Send (or dry-run) an alert; always returns a notification status."""
+        return await self.send_text(
+            format_alert_message(alert),
+            extra={
+                "alert_id": alert.id,
+                "category": alert.category,
+                "severity": alert.severity,
+                "host_id": alert.host_id,
+            },
+        )

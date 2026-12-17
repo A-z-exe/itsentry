@@ -12,6 +12,7 @@ from app.core.security import TokenError, decode_token
 from app.db.session import get_db
 from app.engines.alert_engine import AlertEngine
 from app.models.user import User
+from app.services.llm import LLMClient
 from app.services.telegram import TelegramNotifier
 
 _UNAUTHORIZED_HEADERS = {"WWW-Authenticate": "Bearer"}
@@ -108,3 +109,8 @@ def get_alert_engine(request: Request) -> AlertEngine:
 def get_notifier(request: Request) -> TelegramNotifier:
     """Return the app-scoped Telegram notifier instance."""
     return request.app.state.notifier
+
+
+def get_llm(request: Request) -> LLMClient:
+    """Return the app-scoped LLM client instance."""
+    return request.app.state.llm

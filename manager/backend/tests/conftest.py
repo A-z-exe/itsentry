@@ -23,6 +23,15 @@ os.environ["SENTINEL_HEARTBEAT_TIMEOUT_SEC"] = "120"
 os.environ["SENTINEL_SWEEPER_INTERVAL_SEC"] = "3600"
 os.environ["SENTINEL_LOG_LEVEL"] = "WARNING"
 os.environ["SENTINEL_ENV"] = "test"
+os.environ["SENTINEL_AI_PROVIDER"] = "disabled"
+os.environ["SENTINEL_OPENAI_API_KEY"] = ""
+os.environ["SENTINEL_ANOMALY_ENABLED"] = "true"
+os.environ["SENTINEL_ANOMALY_METHOD"] = "hybrid"
+os.environ["SENTINEL_ANOMALY_INTERVAL_SEC"] = "3600"
+os.environ["SENTINEL_ANOMALY_MIN_SAMPLES"] = "10"
+os.environ["SENTINEL_ANOMALY_ZSCORE_THRESHOLD"] = "3.5"
+os.environ["SENTINEL_DAILY_REPORT_ENABLED"] = "false"
+os.environ["SENTINEL_DAILY_REPORT_CHECK_SEC"] = "3600"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -32,7 +41,9 @@ from app.db.session import SessionLocal, engine  # noqa: E402
 from app.main import app, seed_admin  # noqa: E402
 from app.models.agent import Agent  # noqa: E402
 from app.models.alert import Alert  # noqa: E402
+from app.models.anomaly import Anomaly  # noqa: E402
 from app.models.event import Event  # noqa: E402
+from app.services.llm import LLMClient  # noqa: E402
 from app.services.telegram import TelegramNotifier  # noqa: E402
 
 TEST_AGENT_KEY = "test-agent-key"
@@ -48,6 +59,7 @@ def _clean_state() -> Generator[None, None, None]:
     seed_admin(get_settings())
     app.state.alert_engine.reset()
     app.state.notifier = TelegramNotifier(get_settings())
+    app.state.llm = LLMClient(get_settings())
     yield
 
 
@@ -129,6 +141,7 @@ def send_events(
 __all__ = [
     "Agent",
     "Alert",
+    "Anomaly",
     "Event",
     "SessionLocal",
     "TEST_ADMIN_PASSWORD",
