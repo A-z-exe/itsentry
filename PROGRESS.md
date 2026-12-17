@@ -3,17 +3,17 @@
 > پلتفرم امنیت سازمانی یکپارچه (EDR + SIEM + Honeypot) — توسعه‌یافته روی مخزن `itsentry`
 > تاریخ شروع: 2026-12-16 · وضعیت هر آیتم پس از تست واقعی به‌روزرسانی می‌شود.
 
-## Overall: 47% ⏳ (27 / 58 آیتم)
+## Overall: 60% ⏳ (35 / 58 آیتم)
 
 | فاز | عنوان | وضعیت | آیتم‌های تکمیل‌شده | تاریخ تکمیل |
 |---|---|---|---|---|
 | Phase 0 | Bootstrap | ✅ کامل | 7 / 7 | 2026-12-16 |
 | Phase 1 | MVP (Agent + API + Dashboard + Telegram) | ✅ کامل | 10 / 10 | 2026-12-16 |
 | Phase 2 | Detection (Rules + Honeypot + FIM) | ✅ کامل | 10 / 10 | 2026-12-17 |
-| Phase 3 | AI (Assistant + Anomaly) | ⬜ شروع‌نشده | 0 / 8 | — |
+| Phase 3 | AI (Assistant + Anomaly) | ✅ کامل | 8 / 8 | 2026-12-17 |
 | Phase 4 | Response (Remote Control + Playbook) | ⬜ شروع‌نشده | 0 / 11 | — |
 | Phase 5 | Advanced (Threat Intel + YARA + SOAR + Compliance) | ⬜ شروع‌نشده | 0 / 12 | — |
-| **جمع** | | | **27 / 58** | |
+| **جمع** | | | **35 / 58** | |
 
 ---
 
@@ -69,16 +69,20 @@
 
 ---
 
-### Phase 3 — AI ⏳
+### Phase 3 — AI ✅
 
-- [ ] اتصال به LLM (OpenAI یا Ollama)
-- [ ] خلاصه خودکار حادثه `summarize_incident(events)`
-- [ ] گزارش روزانه خودکار `daily_report()`
-- [ ] Anomaly Detection روی ترافیک (Isolation Forest / Z-score)
-- [ ] صفحه Chat دستیار در Dashboard
-- [ ] تست AI با mock
-- [ ] تست Anomaly با داده مصنوعی
-- [ ] مستندسازی API هوش مصنوعی
+- [x] اتصال به LLM (OpenAI یا Ollama) — `app/services/llm.py`: `LLMClient` همگام با `httpx` برای `openai` (POST `{OPENAI_BASE_URL}/chat/completions` با Bearer در صورت وجود کلید) و `ollama` (POST `{OLLAMA_BASE_URL}/api/chat`)، انتخاب با `SENTINEL_AI_PROVIDER=disabled|openai|ollama` (پیش‌فرض `disabled`)، `build_llm_client` در `app.state.llm`، خطاها به `LLMError` بدون افشای کلید/بدنه پاسخ، `GET /api/v1/ai/status` بدون secret؛ سرویس `ollama` زیر پروفایل `ai` در Compose (بایند `127.0.0.1:11434`) — 2026-12-17
+- [x] خلاصه خودکار حادثه `summarize_incident(events)` — `app/services/ai_service.py`: `load_incident_events` (تا ۳۰ رویداد مرتبط همان میزبان اطراف هشدار)، `summarize_incident` با prompt فارسی و بلوک `<untrusted_events>`، کش روی `alerts.ai_summary` (فراخوانی مجدد `provider="cached"`؛ `force=true` برای تولید مجدد)، fallback قالبی فارسی (`provider="fallback"`)؛ مسیر `POST /api/v1/ai/incidents/{alert_id}/summary` و دکمه «خلاصه AI» در صفحه هشدارها — 2026-12-17
+- [x] گزارش روزانه خودکار `daily_report()` — `app/services/ai_service.py`: `build_daily_stats` (آمار رویداد/هشدار/ناهنجاری/Agent و تایم‌لاین ۲۴ ساعته UTC) + `generate_daily_report` با روایت LLM/fallback؛ مسیر `GET /api/v1/ai/reports/daily?date=`؛ `DailyReportScheduler` + task پس‌زمینه در lifespan برای ارسال گزارش روز قبل به تلگرام پس از `SENTINEL_DAILY_REPORT_HOUR_UTC` وقتی `SENTINEL_DAILY_REPORT_ENABLED=true` (پیش‌فرض خاموش)؛ تب «گزارش روزانه» در `/assistant` — 2026-12-17
+- [x] Anomaly Detection روی ترافیک (Isolation Forest / Z-score) — `app/engines/anomaly.py` پایتون خالص: چهار ویژگی `bytes_sent_delta`, `bytes_recv_delta`, `total_conns`, `listening_ports`؛ روش‌های `zscore`، `isolation_forest` (۵۰ درخت، seed ثابت) و `hybrid` (پیش‌فرض، OR)؛ `app/services/anomaly_service.py`: بازپخش زمانی نمونه‌های `network.sample` در پنجره lookback، baseline بدون نمونه‌های ناهنجار با سقف‌ها، idempotent بر اساس `event_id`، ساخت `Anomaly` + هشدار `TRAFFIC_ANOMALY` (high، `rule_id=ai-traffic-anomaly`)؛ جدول `anomalies` + مهاجرت `0003_ai`؛ مسیرهای `POST /api/v1/ai/anomalies/scan` و `GET /api/v1/ai/anomalies`؛ اسکن دوره‌ای پس‌زمینه (`SENTINEL_ANOMALY_INTERVAL_SEC`) — 2026-12-17
+- [x] صفحه Chat دستیار در Dashboard — `pages/AssistantPage.tsx` (مسیر `/assistant`، آیتم منو «دستیار هوش مصنوعی») با سه تب: `AssistantChat.tsx` (گفتگو، گزینه استفاده از زمینه پلتفرم، پاک کردن گفتگو)، `DailyReportPanel.tsx` (انتخاب تاریخ + کارت‌های آماری و جدول‌ها)، `AnomalyPanel.tsx` (لیست، بروزرسانی، دکمه اسکن)؛ `lib/ai.ts` و انواع در `types.ts`؛ دکمه «خلاصه AI» و نمایش `ai_summary` در `AlertsPage.tsx` — 2026-12-17
+- [x] تست AI با mock — `tests/test_llm.py` (۱۲ تست: OpenAI/Ollama با `httpx.MockTransport`، هدر Bearer، خطاها/تایم‌اوت، status بدون کلید)، `tests/test_ai_service.py` (۱۷ تست: prompt/جداکننده‌ها، خلاصه/کش/force/fallback، آمار و گزارش روزانه، scheduler، chat و زمینه)، `tests/test_ai_api.py` (۱۵ تست: همه مسیرها، ۴۰۱/۴۰۴/۴۰۹/۴۲۲/۵۰۲/۵۰۳) — 2026-12-17
+- [x] تست Anomaly با داده مصنوعی — `tests/test_anomaly.py` (۱۷ تست: استخراج ویژگی، Z-score، Isolation Forest با seed، hybrid، تشخیص نمونه پرتابشی روی داده گاوسی مصنوعی، سرویس اسکن/idempotency/هشدار) + بخش ناهنجاری در `scripts/e2e_ai.py` (۲۴ نمونه عادی + ۱ نمونه ناهنجار، اسکن دوباره برای idempotency) — 2026-12-17
+- [x] مستندسازی API هوش مصنوعی — `docs/API.md`: بخش «هوش مصنوعی و تشخیص ناهنجاری — فاز ۳» با همه مسیرها، بدنه/پاسخ‌ها، کدهای خطا، کش/force/fallback، روش‌های ناهنجاری و هشدار `TRAFFIC_ANOMALY`؛ `docs/ARCHITECTURE.md` (جریان داده، `anomalies`، `0003_ai`، تصمیمات)، `docs/SECURITY.md` (بخش ۹: کلید LLM، egress، prompt injection، محدودیت‌های Chat، scheduler، ناهنجاری، Ollama)، `README.md` و `.env.example` — 2026-12-17
+
+**فایل‌های مرتبط:** `manager/backend/app/{services/{llm,ai_service,anomaly_service}.py,engines/anomaly.py,models/anomaly.py,api/ai.py,schemas.py,core/config.py,api/deps.py,main.py}`, `manager/backend/alembic/versions/0003_ai.py`, `manager/backend/tests/{test_llm,test_ai_service,test_ai_api,test_anomaly}.py`, `manager/frontend/src/{lib/ai.ts,types.ts,App.tsx,components/{Layout,AssistantChat,DailyReportPanel,AnomalyPanel}.tsx,pages/{AssistantPage,AssistantPage.test,AlertsPage,AlertsPage.test}.tsx}`, `scripts/e2e_ai.py`, `docker-compose.yml`, `.env.example`, `docs/*.md`, `README.md`
+
+> ⚠️ محدودیت محیط: Docker CLI روی این ماشین نصب نبود؛ `docker compose up` (از جمله پروفایل `ai`/Ollama) اجرا نشد و فایل‌های Compose فقط با پارسر YAML اعتبارسنجی شدند. تماس واقعی با OpenAI/Ollama انجام نشد (طبق طراحی همه تست‌ها mock/fake هستند)؛ مسیر کامل فاز ۳ با `scripts/e2e_ai.py` روی سرور uvicorn واقعی، SQLite موقت و یک سرور جعلی سازگار با OpenAI تست شد. تست دود واقعی با ارائه‌دهنده دارای کلید/مدل Ollama دانلودشده روی میزبان مجهز باقی می‌ماند.
 
 ---
 
@@ -125,5 +129,7 @@
 | 2026-12-16 | `backups/sentinel_backup_20261216_225356.zip` | بکاپ بلافاصله قبل از commit و tag فاز ۱ MVP (`v0.1.0-mvp`) |
 | 2026-12-17 | `backups/sentinel_backup_20261217_004528.zip` | بکاپ شروع فاز ۲ Detection (قبل از تغییرات Rule Engine / FIM / Honeypot) |
 | 2026-12-17 | `backups/sentinel_backup_20261217_013710.zip` | بکاپ بلافاصله قبل از commit و tag فاز ۲ Detection (`v0.2.0-detection`) |
+| 2026-12-17 | `backups/sentinel_backup_20261217_014226.zip` | بکاپ شروع فاز ۳ AI (قبل از تغییرات LLM / Assistant / Anomaly Detection) |
+| 2026-12-17 | `backups/sentinel_backup_20261217_200927.zip` | بکاپ بلافاصله قبل از commit و tag فاز ۳ AI (`v0.3.0-ai`) |
 
 > فهرست کامل در `backups/backup_log.txt` (خارج از گیت).

@@ -18,16 +18,21 @@ Sentinel یک پلتفرم امنیت سازمانی یکپارچه (EDR سبک 
                     │        ▼                                                  │
                     │  backend (FastAPI)                                        │
                     │   ├── api/        auth, agents, events, alerts, stats,    │
-                    │   │               rules                                   │
+                    │   │               rules, ai                               │
                     │   ├── core/       config, security, logging               │
                     │   ├── models/     SQLAlchemy ORM (users, agents, events,  │
-                    │   │               alerts, rules)                          │
-                    │   ├── services/   telegram, rule_service                  │
+                    │   │               alerts, rules, anomalies)               │
+                    │   ├── services/   telegram, rule_service, llm,             │
+                    │   │               ai_service, anomaly_service             │
                     │   ├── engines/    rule_models, rule_engine,               │
-                    │   │               default_rules.yaml, alert_engine        │
+                    │   │               default_rules.yaml, alert_engine,       │
+                    │   │               anomaly (Z-score / Isolation Forest)    │
                     │   └── db/         engine, session, base                   │
                     │        │                                                  │
                     │  PostgreSQL  ◄──►  Redis (آینده: صف/کش)                   │
+                    │        │  background tasks: offline sweeper, anomaly scan,│
+                    │        │  daily report scheduler                          │
+                    │        └──► LLM (OpenAI-compatible HTTP API یا Ollama)    │
                     └───────────────────────────────────────────────────────────┘
                                   ▲ REST/JSON (HTTPS؛ mTLS اختیاری)
                     ┌─────────────┴──────────────┐
@@ -96,7 +101,15 @@ Sentinel یک پلتفرم امنیت سازمانی یکپارچه (EDR سبک 
 | `network.connection` | `source_ip, port, local_port, protocol, scan_detected` | `PORT_SCAN` (high) اگر > ۱۰ پورت متمایز از یک `source_ip` در ۵ ثانیه |
 | `policy.violation` | `target, pid, proc` | `PANEL_ACCESS_ATTEMPT` (critical) |
 
-## 4. مدل داده (فاز ۱ و ۲)
+### جریان داده فاز ۳ — AI و تشخیص ناهنجاری
+
+- **کلاینت LLM (`services/llm.py`)**: یک کلاینت همگام (`httpx`) با پیکربندی `SENTINEL_AI_PROVIDER=disabled|openai|ollama`. برای OpenAI (یا هر endpoint سازگار) `POST {OPENAI_BASE_URL}/chat/completions` با هدر `Authorization: Bearer` (فقط اگر کلید تنظیم شده باشد) و برای Ollama `POST {OLLAMA_BASE_URL}/api/chat` با `stream: false` صدا زده می‌شود. خطاها به `LLMError` با پیام‌های کوتاه و بدون افشای کلید تبدیل می‌شوند؛ کلاینت در `app.state.llm` قرار دارد و در تست‌ها با `httpx.MockTransport` جایگزین می‌شود.
+- **سرویس AI (`services/ai_service.py`)**: خلاصه حادثه (`summarize_incident`)، آمار و گزارش روزانه (`build_daily_stats` / `generate_daily_report`)، زمینه پلتفرم (`build_chat_context`) و گفتگو (`chat_with_assistant`). همه promptهای سیستمی فارسی‌اند و محتوای غیرقابل‌اعتماد (رویدادها/هشدارها/زمینه) داخل تگ‌های `<untrusted_events>…</untrusted_events>` قرار می‌گیرد (جداکننده‌ها از متن ورودی حذف می‌شوند). خلاصه حادثه و گزارش روزانه در صورت غیرفعال/در دسترس نبودن LLM به متن قالبی فارسی (`provider: "fallback"`) برمی‌گردند تا داشبورد و برنامه زمان‌بندی‌شده بدون LLM هم کار کنند. Chat در حالت غیرفعال `LLMError("AI provider is disabled")` می‌دهد (API → `503`).
+- **تشخیص ناهنجاری (`engines/anomaly.py` + `services/anomaly_service.py`)**: کاملاً offline و پایتون خالص (بدون numpy/sklearn). چهار ویژگی از `network.sample` استخراج می‌شود: `bytes_sent_delta`, `bytes_recv_delta`, `total_conns`, تعداد `listening_ports`. روش‌ها: `zscore` (انحراف معیار/میانگین baseline)، `isolation_forest` (جنگل ۵۰ درختی با seed ثابت و نمونه‌گیری محدود) و `hybrid` (OR؛ امتیاز IF به مقیاس Z-score نگاشت می‌شود). در هر اسکن، نمونه‌های `network.sample` هر میزبان در پنجره `anomaly_lookback_hours` نسبت به جدیدترین نمونه، به ترتیب زمانی بازپخش می‌شوند؛ baseline از samples عادی (غیرناهنجار) تا سقف `anomaly_baseline_max` ساخته می‌شود و حداقل `anomaly_min_samples` نمونه لازم است. هر `event_id` فقط یک بار ثبت می‌شود (idempotent) و برای هر ناهنجاری جدید یک `Anomaly` + `Alert` با دسته `TRAFFIC_ANOMALY`، شدت `high` و `detail.rule_id="ai-traffic-anomaly"` ساخته و به notifier (تلگرام) سپرده می‌شود.
+- **زمان‌بندها در `lifespan` (`main.py`)**: علاوه بر offline sweeper، دو task پس‌زمینه اختیاری اجرا می‌شوند: `_anomaly_sweeper` هر `anomaly_interval_sec` (پس از اولین انتظار) اسکن ناهنجاری را با notifier اجرا می‌کند، و `_daily_report_loop` هر `daily_report_check_sec` بررسی می‌کند و در صورت فعال بودن `daily_report_enabled` و رسیدن ساعت UTC به `daily_report_hour_utc`، گزارش روز قبل را یک بار در روز به تلگرام می‌فرستد (با ثبت آخرین روز ارسال‌شده). taskها در خاموشی cancel می‌شوند.
+- **API (`api/ai.py`, پیشوند `/api/v1/ai`)**: وضعیت، خلاصه حادثه با کش روی `alerts.ai_summary` و `force`، گزارش روزانه، chat و اجرا/لیست ناهنجاری‌ها؛ همه با JWT کاربر.
+
+## 4. مدل داده (فاز ۱، ۲ و ۳)
 
 | جدول | ستون‌های کلیدی |
 |---|---|
@@ -105,23 +118,24 @@ Sentinel یک پلتفرم امنیت سازمانی یکپارچه (EDR سبک 
 | `events` | `id` (auto), `ts`, `host_id` (index), `type` (index), `payload` (JSON), `created_at` |
 | `alerts` | `id` (`ALT-YYYYMMDD-XXXXXX`), `ts`, `severity`, `category`, `host_id`, `user`, `detail` (JSON), `ai_summary`, `acknowledged`, `acknowledged_at`, `notification_status` |
 | `rules` | `id` (PK, الگوی قانون)، `name`, `description`, `enabled` (index)، `event_type` (index)، `category` (index)، `severity` (index)، `kind` (`match`/`threshold`)، `priority`، `definition` (JSON سند کامل)، `is_builtin`، `created_at`، `updated_at` |
+| `anomalies` | `id` (auto)، `event_id` (unique FK → `events.id`، CASCADE، index)، `host_id` (FK → `agents.id`، index)، `ts` (index)، `detected_at`، `method`، `score`، `features` (JSON)، `reasons` (JSON)، `alert_id` (FK → `alerts.id`، SET NULL)، `created_at` |
 
-زمان‌ها در دیتابیس UTC بدون timezone ذخیره می‌شوند (`datetime.utcnow`). مهاجرت‌ها با Alembic در `manager/backend/alembic/versions/` نگهداری می‌شوند (`0001_initial`، `0002_rules`).
+زمان‌ها در دیتابیس UTC بدون timezone ذخیره می‌شوند (`utcnow`). مهاجرت‌ها با Alembic در `manager/backend/alembic/versions/` نگهداری می‌شوند (`0001_initial`، `0002_rules`، `0003_ai`).
 
 ## 5. ساختار Backend
 
 ```
 manager/backend/
 ├── app/
-│   ├── main.py               # ساخت FastAPI، lifespan، CORS، seed ادمین/قوانین، sync موتور، sweeper آفلاین
-│   ├── api/                  # routerها: auth.py, agents.py, events.py, alerts.py, stats.py, rules.py, deps.py
-│   ├── core/                 # config.py (Pydantic Settings)، security.py (JWT/bcrypt)، logging.py
-│   ├── models/               # user.py, agent.py, event.py, alert.py, rule.py
-│   ├── engines/              # rule_models.py, rule_engine.py, alert_engine.py, default_rules.yaml
-│   ├── services/             # telegram.py, rule_service.py
+│   ├── main.py               # ساخت FastAPI، lifespan (sweeper آفلاین، اسکن ناهنجاری، گزارش روزانه)، CORS، seed ادمین/قوانین، sync موتور، app.state.llm
+│   ├── api/                  # routerها: auth.py, agents.py, events.py, alerts.py, stats.py, rules.py, ai.py, deps.py
+│   ├── core/                 # config.py (Pydantic Settings)، security.py (JWT/bcrypt)، logging.py، utils.py
+│   ├── models/               # user.py, agent.py, event.py, alert.py, rule.py, anomaly.py
+│   ├── engines/              # rule_models.py, rule_engine.py, alert_engine.py, default_rules.yaml, anomaly.py
+│   ├── services/             # telegram.py, rule_service.py, llm.py, ai_service.py, anomaly_service.py
 │   └── db/                   # base.py, session.py
-├── alembic/                  # env.py + versions/0001_initial.py, 0002_rules.py
-└── tests/                    # conftest.py + تست‌های API/Engine/Rules/Telegram
+├── alembic/                  # env.py + versions/0001_initial.py, 0002_rules.py, 0003_ai.py
+└── tests/                    # conftest.py + تست‌های API/Engine/Rules/Telegram/LLM/AI/Anomaly
 ```
 
 ### طراحی موتور تشخیص (Rule Engine) — فاز ۲
@@ -133,6 +147,13 @@ manager/backend/
 - پنجره‌های لغزان در حافظه نگه داشته می‌شوند؛ راه‌اندازی مجدد سرور آن‌ها را خالی می‌کند (قابل قبول برای این مقیاس؛ در آینده می‌تواند Redis-backed شود).
 - ارسال تلگرام همگام با timeout کوتاه است تا خطای شبکه مانع ثبت رویداد نشود؛ خطاها لاگ و در `notification_status` ثبت می‌شوند (`sent` / `dry_run` / `skipped` / `failed`).
 - قانون `policy.violation` → `PANEL_ACCESS_ATTEMPT` برای هشدارهای policy (مثلاً از legacy fake panel) حفظ شده است.
+
+### طراحی هوش مصنوعی و تشخیص ناهنجاری — فاز ۳
+- **`services/llm.py`**: `LLMClient(settings)` با دو پیاده‌سازی سازگار (`openai` / `ollama`) و `status()` که فقط `provider`, `enabled`, `model`, `base_url`, `api_key_configured` را برمی‌گرداند (هرگز خود کلید را). `build_llm_client` در `main.py` ساخته و در `app.state.llm` نگهداری می‌شود. timeout، `max_tokens` و `temperature` از تنظیمات می‌آیند.
+- **`services/ai_service.py`**: `load_incident_events` رویدادهای همان میزبان در بازه اطراف هشدار را (حداکثر ۳۰ رویداد) بارگذاری می‌کند؛ `summarize_incident(events, alert, llm=...)` خلاصه را تولید یا fallback می‌سازد. `generate_daily_report(db, day=...)` آمار روز UTC را با `build_daily_stats` محاسبه و متن را از LLM یا قالب فارسی می‌گیرد. `DailyReportScheduler` در حافظه `last_sent_date` را نگه می‌دارد (پس از ری‌استارت ممکن است همان روز دوباره ارسال شود؛ برای ارسال «حداقل یک بار» طراحی شده است). `chat_with_assistant` پیام کاربر + ۱۰ پیام آخر history + (اختیاری) بلوک زمینه را به LLM می‌فرستد.
+- **`engines/anomaly.py`**: توابع خالص و بدون I/O (`extract_features`, `zscore_detect`, `iforest_detect`, `detect_anomaly`) با خروجی `AnomalyResult(score, reasons, features)`. Isolation Forest با ۵۰ درخت، زیرنمونه حداکثر ۶۴تایی و seed ثابت پیاده شده و آستانه امتیاز `0.60` دارد.
+- **`services/anomaly_service.py`**: `scan_anomalies(db, settings=..., notifier=..., now=...)` برای هر میزبان نمونه‌های lookback را بازپخش می‌کند، `Anomaly` و `Alert` می‌سازد و در responsive API (`POST /anomalies/scan`) یا task پس‌زمینه اجرا می‌شود. در نبود notifier، `notification_status="pending"` ثبت می‌شود.
+- **`api/ai.py`**: مسیرهای `/api/v1/ai/*` (status، incident summary با کش/force، reports/daily، chat، anomalies/scan و anomalies). خطاهای LLM در chat به `502` و نبود ارائه‌دهنده به `503` نگاشت می‌شوند.
 
 ## 6. Agent
 
@@ -174,9 +195,15 @@ agent/sentinel_agent/
 | پنجره‌های threshold در حافظه | سادگی و کفایت برای ~۵۰ هاست؛ حذف حالت پایدار از دیتابیس |
 | `watchdog` با fallback به polling | کارکرد FIM حتی در محیط‌های محدود یا نبود وابستگی اختیاری |
 | Honeypot به‌صورت listener خام TCP داخل Agent | بدون سرویس جداگانه؛ داده‌ی تماس مهاجم را به همان خط لوله رویداد می‌آورد |
+| ارائه‌دهنده LLM انتخاب‌شده با HTTP سازگار (OpenAI/Ollama) به‌جای SDK | بدون وابستگی سنگین، قابل تست با `httpx.MockTransport`، پشتیبانی از LLM محلی |
+| Fallback قالبی برای خلاصه حادثه و گزارش روزانه | کارکرد داشبورد و گزارش زمان‌بندی‌شده حتی بدون LLM یا در قطعی شبکه |
+| Anomaly Detection پایتون خالص (Z-score + Isolation Forest) | بدون numpy/sklearn؛ نصب سبک، قابل اجرا offline و deterministic با seed ثابت |
+| ذخیره `anomalies` جدا از `alerts` با FK یکتا به `event_id` | idempotency اسکن و امکان تحلیل/گزارش جداگانه ناهنجاری‌ها |
+| Taskهای پس‌زمینه asyncio در lifespan | بدون وابستگی به Celery/Redis در این مقیاس؛ cancel تمیز در خاموشی |
 
 ## 8. استقرار
 
 - `docker compose up -d` → `postgres`, `redis`, `backend` (پورت 8000), `frontend` (پورت 3000، Nginx با پروکسی `/api` به backend).
-- `ollama` زیر پروفایل `ai`؛ `emqx` و `itsentry-server` زیر پروفایل `legacy`.
+- `ollama` زیر پروفایل `ai` (`docker compose --profile ai up -d`)؛ برای استفاده از آن `SENTINEL_AI_PROVIDER=ollama` (و در Compose آدرس پیش‌فرض `http://ollama:11434`) تنظیم کنید. برای OpenAI `SENTINEL_AI_PROVIDER=openai` و `SENTINEL_OPENAI_API_KEY` را در `.env` قرار دهید. پیش‌فرض `disabled` است و هیچ تماس خارجی انجام نمی‌شود.
+- `emqx` و `itsentry-server` زیر پروفایل `legacy`.
 - در تولید: TLS را در Reverse Proxy (Nginx/Traefik) خاتمه دهید، `SENTINEL_TELEGRAM_DRY_RUN=false` و `SENTINEL_ENV=production` قرار دهید و رمزها را از Secret Manager تزریق کنید.

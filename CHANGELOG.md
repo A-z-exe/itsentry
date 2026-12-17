@@ -7,6 +7,60 @@ Format based on [Keep a Changelog](https://keepachangelog.com/) and [SemVer](htt
 
 ---
 
+## [0.3.0-ai] — 2026-12-17
+
+### Added
+- **LLM integration (`app/services/llm.py`)**
+  - `LLMClient(settings, transport=None, client=None)` with two providers selected by `SENTINEL_AI_PROVIDER=disabled|openai|ollama` (default `disabled`, no outbound calls): OpenAI-compatible `POST {base}/chat/completions` (Bearer header only when a key is configured, optional `OPENAI_BASE_URL` for compatible gateways) and Ollama `POST {base}/api/chat` (`stream: false`).
+  - `build_llm_client(settings)` wired into `app.state.llm`; errors are normalised to `LLMError` with short provider/HTTP messages that never echo the body or API key; `status()` exposes `provider, enabled, model, base_url, api_key_configured` only.
+  - Settings: `ai_provider`, `openai_api_key`, `openai_base_url`, `openai_model`, `ollama_base_url`, `ollama_model`, `ai_timeout_sec`, `ai_max_tokens`, `ai_temperature`.
+- **AI service (`app/services/ai_service.py`)**
+  - `summarize_incident` + `load_incident_events`: Persian incident summary from the alert and up to 30 related events of the same host around the alert time; cached on `alerts.ai_summary` (regenerate with `force`); deterministic Persian fallback (`provider="fallback"`) when the LLM is disabled or fails.
+  - `build_daily_stats` / `generate_daily_report` (`daily_report()` endpoint): UTC-day statistics (events by type/host, 24-hour timeline, alerts by severity/category, anomalies, agents) plus an LLM or fallback narrative.
+  - `DailyReportScheduler`: optional background loop sending yesterday's report to Telegram once per UTC day after `SENTINEL_DAILY_REPORT_HOUR_UTC` when `SENTINEL_DAILY_REPORT_ENABLED=true` (default off).
+  - `build_chat_context` / `chat_with_assistant`: grounding snapshot (agents, open alerts, anomalies, 24h stats) and chat with up to 10 history messages.
+  - All prompts are Persian and wrap untrusted data in `<untrusted_events>…</untrusted_events>` with delimiter stripping from input.
+- **Anomaly detection (`app/engines/anomaly.py`, `app/services/anomaly_service.py`)**
+  - Pure-Python feature extraction (`bytes_sent_delta`, `bytes_recv_delta`, `total_conns`, `listening_ports`) and detectors: `zscore`, seeded `isolation_forest` (50 trees) and `hybrid` (logical OR, default).
+  - `scan_anomalies`: replays each host's `network.sample` events in the lookback window chronologically, builds baseline from non-anomalous samples (`min_samples`, `baseline_max`, `max_samples` caps), persists `Anomaly` rows and creates `TRAFFIC_ANOMALY` alerts (`severity=high`, `detail.rule_id="ai-traffic-anomaly"`) via the notifier; idempotent per `event_id`.
+  - Settings: `anomaly_enabled`, `anomaly_method`, `anomaly_interval_sec`, `anomaly_min_samples`, `anomaly_zscore_threshold`, `anomaly_lookback_hours`, `anomaly_max_samples`, `anomaly_baseline_max`; periodic background scan task in `lifespan`.
+  - Table `anomalies` (`app/models/anomaly.py`) + Alembic migration `0003_ai` (`down_revision="0002_rules"`).
+- **AI API (`app/api/ai.py`, prefix `/api/v1/ai`, JWT user)**
+  - `GET /status`; `POST /incidents/{alert_id}/summary` (`{force}`; cached → `provider="cached"`); `GET /reports/daily?date=YYYY-MM-DD`; `POST /chat`; `POST /anomalies/scan` (409 when disabled); `GET /anomalies` (`host_id`, `alert_id`, `limit`, `offset`).
+  - Pydantic schemas `IncidentSummaryRequest/Response`, `DailyReportOut`, `ChatMessage/Request/Response`, `AnomalyOut/ListResponse/ScanResponse`, `AIStatusResponse` (`app/schemas.py`).
+- **Dashboard (Assistant page)**
+  - Route `/assistant` with nav item «دستیار هوش مصنوعی» and three tabs: chat with the assistant (`AssistantChat`, optional platform context, clear conversation), daily report picker with stat cards and breakdown tables (`DailyReportPanel`), traffic anomalies list with scan/refresh (`AnomalyPanel`).
+  - `src/lib/ai.ts` API client + types; Alerts page «خلاصه AI» button and `ai_summary` rendering on alert cards/details.
+- **Tooling & docs**
+  - `scripts/e2e_ai.py`: real uvicorn backend + fake OpenAI-compatible HTTP server (no internet/real key) covering status → ingest normal + anomalous traffic → anomaly scan + idempotency → `TRAFFIC_ANOMALY` alert → cached/forced incident summary → daily report → grounded chat with history.
+  - `agent` dependencies unchanged; backend `requirements.txt` adds `PyYAML>=6.0` (explicit for rule YAML); `docker-compose.yml` wires Phase 3 env vars and Ollama default `http://ollama:11434`; `.env.example` documents AI, anomaly and daily-report settings; `docs/API.md`, `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `README.md` updated (AI API, data flow, LLM egress/prompt-injection/threat notes).
+  - Version bumped to `0.3.0` (backend, frontend; agent remains `0.2.0`).
+
+### Changed
+- `app/main.py` lifespan starts the anomaly scan task and daily-report scheduler alongside the offline sweeper and cancels them on shutdown.
+- `app/api/deps.py` adds `get_llm`; `app/services/telegram.py` adds a helper used by the daily report delivery; `app/models/__init__.py` registers `Anomaly`.
+- `AlertOut`/alert details now surface `ai_summary` (generated on demand, never automatically to avoid surprise LLM spend).
+
+### Security
+- Provider is `disabled` by default; outbound LLM egress only goes to the admin-configured base URL (`OPENAI_BASE_URL` / `OLLAMA_BASE_URL`), never to user-supplied URLs. No API key is logged, returned by `/status`, or included in error messages.
+- Untrusted event/alert/context data is delimited with `<untrusted_events>` (delimiters stripped from inputs) and system prompts instruct the model to treat it as data only; model output is rendered as escaped plain text, never executed.
+- Chat requires a user JWT, forbids extra fields, bounds message (4000 chars) and history (20 messages, last 10 sent), and builds platform context server-side only.
+- Incident summaries are cached on the alert (`force=true` required to regenerate), and `POST /anomalies/scan` requires JWT; anomaly scanning is offline and bounded by lookback/sample caps with idempotent `event_id` uniqueness.
+- `docs/SECURITY.md` adds a Phase 3 section covering LLM key handling, egress allowlisting, prompt injection, chat limits, scheduler dry-run, anomaly scan safety and Ollama exposure (bound to `127.0.0.1`).
+
+### Tests
+- Backend: 187 tests passed (61 new in `test_llm.py`, `test_ai_service.py`, `test_ai_api.py`, `test_anomaly.py`), 98% coverage; `ruff check` and `black --check` clean; Alembic `upgrade head` verified on SQLite (`0003_ai`, `anomalies` table present).
+- Agent: 137 tests passed (unchanged); frontend: 72 tests passed in 12 files (incl. `AssistantPage.test.tsx`), ESLint, Prettier and `tsc && vite build` clean.
+- E2E: `scripts/e2e_ai.py` passed; `scripts/e2e_mvp.py` and `scripts/e2e_detection.py` re-run passed.
+
+### Known limitations
+- Docker CLI is still unavailable in the build environment, so `docker compose up` (including the `ai` Ollama profile) was not executed; compose files were validated with a YAML parser and the full Phase 3 flow was exercised with real local processes and a fake OpenAI server.
+- No real OpenAI/Ollama call was made in tests (by design, mocked/fake transports only); a live provider smoke test remains for an environment with network/credentials and a pulled Ollama model.
+- `DailyReportScheduler.last_sent_date` is in-memory: a backend restart after the configured hour may resend the same day's report once.
+- Chat replies are not persisted server-side; conversation history lives only in the browser tab for the current session.
+
+---
+
 ## [0.2.0-detection] — 2026-12-17
 
 ### Added
@@ -122,7 +176,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/) and [SemVer](htt
 ### Security
 - No secrets committed; configuration is environment-driven (`.env`, gitignored).
 
-[Unreleased]: https://github.com/A-z-exe/itsentry/compare/v0.2.0-detection...HEAD
+[Unreleased]: https://github.com/A-z-exe/itsentry/compare/v0.3.0-ai...HEAD
+[0.3.0-ai]: https://github.com/A-z-exe/itsentry/compare/v0.2.0-detection...v0.3.0-ai
 [0.2.0-detection]: https://github.com/A-z-exe/itsentry/compare/v0.1.0-mvp...v0.2.0-detection
 [0.1.0-mvp]: https://github.com/A-z-exe/itsentry/compare/v0.0.1-bootstrap...v0.1.0-mvp
 [0.0.1-bootstrap]: https://github.com/A-z-exe/itsentry/releases/tag/v0.0.1-bootstrap

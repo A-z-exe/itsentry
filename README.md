@@ -2,8 +2,8 @@
 
 **EDR + SIEM + Honeypot** برای شبکه‌های سازمانی کوچک و متوسط (زیر ~۵۰ سیستم).
 
-- **Agent** (`agent/sentinel_agent`): پایش شبکه و پروسه‌ها، File Integrity Monitor (watchdog + sha256)، Honeypot داخلی (22/23/445/3389) و تشخیص Port Scan (فازهای بعد: Remote Control)
-- **Manager** (`manager/backend` + `manager/frontend`): FastAPI + PostgreSQL + Redis + داشبورد React (فارسی/RTL) + موتور هشدار تلگرام
+- **Agent** (`agent/sentinel_agent`): پایش شبکه و پروسه‌ها، File Integrity Monitor (watchdog + sha256)، Honeypot داخلی (22/23/445/3389) و تشخیص Port Scan (فازهای بعد: Remote Control، فاز ۴)
+- **Manager** (`manager/backend` + `manager/frontend`): FastAPI + PostgreSQL + Redis + داشبورد React (فارسی/RTL) + موتور هشدار تلگرام + دستیار AI و تشخیص ناهنجاری ترافیک (فاز ۳)
 - **میراث itsentry**: سرور MQTT، Agentهای C#/Python و Honeypot قبلی در `server/`، `agent-win/`، `agent-posix/`، `honeypot/` حفظ شده‌اند (پروفایل `legacy` در داکر).
 
 > مخزن GitHub: <https://github.com/A-z-exe/itsentry> · شاخه اصلی: `main`
@@ -15,7 +15,7 @@
 | ۰ | Bootstrap (اسکلت، بکاپ، مستندات، CI) | ✅ کامل | `v0.0.1-bootstrap` |
 | ۱ | MVP (Agent پایه + REST API + JWT + Dashboard + Telegram) | ✅ کامل | `v0.1.0-mvp` |
 | ۲ | Detection (Rule Engine + FIM + Honeypot) | ✅ کامل | `v0.2.0-detection` |
-| ۳ | AI (Assistant + Anomaly Detection) | ⬜ | `v0.3.0-ai` |
+| ۳ | AI (Assistant + Anomaly Detection) | ✅ کامل | `v0.3.0-ai` |
 | ۴ | Response (Remote Control + Playbook + Audit) | ⬜ | `v0.4.0-response` |
 | ۵ | Advanced (Threat Intel + YARA + SOAR + Compliance) | ⬜ | `v1.0.0` |
 
@@ -29,6 +29,8 @@
 │    │ JWT (کاربران) + Agent JWT / X-Agent-Key (Agentها)               │
 │    │ Rule Engine (YAML/JSON، CRUD API) ──► Alert Engine              │
 │    │        └──► Telegram Bot (dry-run قابل تست)                     │
+│    │ AI: LLM (OpenAI/Ollama) → خلاصه حادثه · گزارش روزانه · Chat     │
+│    │ Anomaly Detection (Z-score / Isolation Forest پیاده‌سازی خالص)   │
 │  React + Vite + Tailwind Dashboard (RTL فارسی)                       │
 └───────────────────────────▲──────────────────────────────────────────┘
                             │ HTTPS/JSON (REST) [mTLS اختیاری]
@@ -52,13 +54,13 @@ sentinel (itsentry)/
 │   ├── Dockerfile
 │   └── tests/
 ├── manager/
-│   ├── backend/           # FastAPI، SQLAlchemy، Alembic (alembic/versions)، engines/ (rule_engine + default_rules.yaml)، services/، tests/
-│   ├── frontend/          # React + Vite + TypeScript + Tailwind (صفحات Dashboard، Agents، Events، Alerts، Rules)
+│   ├── backend/           # FastAPI، SQLAlchemy، Alembic (alembic/versions)، engines/ (rule_engine + anomaly)، services/ (telegram، llm، ai، anomaly)، tests/
+│   ├── frontend/          # React + Vite + TypeScript + Tailwind (صفحات Dashboard، Agents، Events، Alerts، Rules، دستیار AI)
 │   └── docker-compose.yml # استک مستقل Manager: postgres، redis، backend، frontend
 ├── server/                # (legacy) سرور MQTT itsentry
 ├── agent-win/ agent-posix/ honeypot/ schema/   # (legacy) حفظ‌شده
 ├── docs/                  # ARCHITECTURE.md، API.md، SECURITY.md
-├── scripts/               # backup.sh، backup.ps1، deploy.sh، e2e_mvp.py، e2e_detection.py
+├── scripts/               # backup.sh، backup.ps1، deploy.sh، e2e_mvp.py، e2e_detection.py، e2e_ai.py
 ├── .github/workflows/     # CI (backend، agent، frontend)
 ├── PROGRESS.md · TEST_CHECKLIST.html · CHANGELOG.md · README.md
 ├── .env.example           # همه متغیرهای محیطی (بدون secret واقعی)
@@ -103,6 +105,16 @@ scripts/deploy.sh          # postgres + redis + backend + frontend
 - **Dashboard**: صفحه جدید «قوانین» (`/rules`) برای مشاهده/فیلتر/جستجو، ایجاد و ویرایش فرمی قوانین match و threshold، فعال/غیرفعال‌سازی سریع (PATCH)، حذف با تأیید، بازگردانی پیش‌فرض‌ها و پنل export/import با کپی و بارگذاری متن YAML/JSON؛ صفحه هشدارها با سطح‌بندی رنگی زرد/نارنجی/قرمز (medium = زرد، high = نارنجی، critical = قرمز).
 - **ابزار E2E**: `scripts/e2e_detection.py` سناریوی کامل «فایل حساس → تغییر FIM → honeypot → port scan → CRUD قوانین و hot reload → هشدارهای داشبورد» را با سرور و Agent واقعی تست می‌کند.
 
+## قابلیت‌های فاز ۳ (AI و تشخیص ناهنجاری)
+
+- **اتصال به LLM (`app/services/llm.py`)**: پشتیبانی از `openai` (هر endpoint سازگار با OpenAI) و `ollama` با `httpx` همگام؛ انتخاب با `SENTINEL_AI_PROVIDER=disabled|openai|ollama` (پیش‌فرض `disabled` بدون هیچ تماس خارجی). `GET /api/v1/ai/status` وضعیت را بدون افشای کلید برمی‌گرداند. برای Ollama: `docker compose --profile ai up -d` و سپس `SENTINEL_AI_PROVIDER=ollama` (آدرس پیش‌فرض داخل Compose: `http://ollama:11434`).
+- **خلاصه خودکار حادثه**: `summarize_incident(events, alert)` + `POST /api/v1/ai/incidents/{alert_id}/summary` — خلاصه فارسی از هشدار و رویدادهای مرتبط همان میزبان؛ نتیجه در `alert.ai_summary` کش می‌شود (`force=true` برای تولید مجدد). در نبود LLM یا خطای آن، خلاصه قالبی فارسی با `provider="fallback"` ساخته می‌شود. دکمه «خلاصه AI» در صفحه هشدارها.
+- **گزارش روزانه**: `daily_report()` / `generate_daily_report(db)` + `GET /api/v1/ai/reports/daily?date=YYYY-MM-DD` — آمار کامل روز UTC (رویدادها، هشدارها، ناهنجاری‌ها، Agentها، تایم‌لاین ساعتی) به‌همراه روایت فارسی LLM/fallback. زمان‌بند اختیاری `SENTINEL_DAILY_REPORT_ENABLED=true` گزارش روز قبل را در ساعت `SENTINEL_DAILY_REPORT_HOUR_UTC` (پیش‌فرض ۷) به تلگرام می‌فرستد.
+- **تشخیص ناهنجاری ترافیک**: پیاده‌سازی خالص پایتون Z-score و Isolation Forest (۵۰ درخت، seed ثابت) و حالت ترکیبی `hybrid` روی چهار ویژگی `bytes_sent_delta`، `bytes_recv_delta`، `total_conns` و تعداد `listening_ports`. اسکن دستی `POST /api/v1/ai/anomalies/scan` و اسکن دوره‌ای پس‌زمینه؛ هر ناهنجاری یک رکورد در `anomalies` (مهاجرت `0003_ai`) و یک هشدار `TRAFFIC_ANOMALY` (high، `rule_id: ai-traffic-anomaly`) می‌سازد. اسکن idempotent است و نمونه‌های ناهنجار وارد baseline نمی‌شوند.
+- **Dashboard**: صفحه «دستیار هوش مصنوعی» (`/assistant`) با سه تب: گفتگو با دستیار (با گزینه استفاده از زمینه پلتفرم و پاک کردن گفتگو)، گزارش روزانه (انتخاب تاریخ + کارت‌های آماری و جدول‌های شمارش)، ناهنجاری‌های ترافیک (لیست، بروزرسانی و دکمه اسکن).
+- **امنیت AI**: محتوای غیرقابل‌اعتماد داخل `<untrusted_events>` و حذف جداکننده‌ها؛ کلید فقط در محیط و بدون افشا در status/خطاها؛ Chat فقط برای JWT کاربر و با محدودیت طول؛ جزئیات در [`docs/SECURITY.md`](docs/SECURITY.md).
+- **ابزار E2E**: `scripts/e2e_ai.py` با یک سرور جعلی سازگار با OpenAI (بدون اینترنت/کلید واقعی) مسیر status → ingest 25 نمونه ترافیک → اسکن ناهنجاری (و idempotency) → هشدار `TRAFFIC_ANOMALY` → خلاصه حادثه/کش/force → گزارش روزانه → chat با زمینه و history را تست می‌کند.
+
 ## اجرا در حالت توسعه (بدون Docker)
 
 ```bash
@@ -139,6 +151,8 @@ cd manager/frontend && npm test -- --run && npm run build
 manager/backend/.venv/Scripts/python scripts/e2e_mvp.py     # لینوکس/مک: manager/backend/.venv/bin/python scripts/e2e_mvp.py
 # E2E تشخیص (فاز ۲): FIM حساس/عادی → Honeypot → Port Scan → CRUD قوانین → هشدارهای داشبورد
 manager/backend/.venv/Scripts/python scripts/e2e_detection.py
+# E2E هوش مصنوعی (فاز ۳): LLM جعلی OpenAI → اسکن ناهنجاری → هشدار → خلاصه/کش → گزارش روزانه → Chat
+manager/backend/.venv/Scripts/python scripts/e2e_ai.py
 ```
 
 - در CI (`.github/workflows/ci.yml`): برای هر سه بخش lint/format check، تست‌ها (با coverage) و build فرانت اجرا می‌شود.
@@ -149,7 +163,7 @@ manager/backend/.venv/Scripts/python scripts/e2e_detection.py
 1. **قبل از هر تغییر** بکاپ: `scripts/backup.sh` (یا `powershell -File scripts/backup.ps1`) → `backups/sentinel_backup_<timestamp>.zip`
 2. **هرگز secret در کد ننویس** — فقط `.env` (در `.gitignore`).
 3. هر تغییر: CHANGELOG + PROGRESS + TEST_CHECKLIST + تست + commit استاندارد (`feat(module): ...`).
-4. هر فاز یک tag: `v0.1.0-mvp`، `v0.2.0-detection`، ...
+4. هر فاز یک tag: `v0.1.0-mvp`، `v0.2.0-detection`، `v0.3.0-ai`، ...
 
 ## اعلان‌های تلگرام
 

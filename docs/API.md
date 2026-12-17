@@ -176,7 +176,7 @@ Agent جدید در `agents` ساخته (upsert) و `last_seen`/`is_online=true`
 ```
 
 ### `GET /health`
-بدون احراز هویت: `{ "status": "ok", "version": "0.2.0", "database": "ok", "telegram": "dry_run" | "configured" | "disabled" }`
+بدون احراز هویت: `{ "status": "ok", "version": "0.3.0", "database": "ok", "telegram": "dry_run" | "configured" | "disabled" }`
 
 ## کدهای خطا
 بدنه خطاهای FastAPI: `{ "detail": "..." }`. برای `422` لیست خطاهای اعتبارسنجی در `detail` برمی‌گردد. خطاهای غیرمنتظره به‌صورت `500` با پیام عمومی و ثبت stack trace در لاگ JSON سرور پاسخ داده می‌شوند.
@@ -272,5 +272,96 @@ Agent جدید در `agents` ساخته (upsert) و `last_seen`/`is_online=true`
 - cooldown: مقدار `cooldown_sec` قانون اگر > ۰ باشد، وگرنه `SENTINEL_ALERT_COOLDOWN_SEC`؛ به‌ازای `(host_id, category)`.
 - پنجره‌های لغزان در حافظه نگهداری می‌شوند؛ ری‌استارت سرور آن‌ها را خالی می‌کند.
 
+## هوش مصنوعی و تشخیص ناهنجاری — فاز ۳
+
+همه مسیرهای زیر نیازمند JWT کاربر (🔒) هستند. ارائه‌دهنده LLM با `SENTINEL_AI_PROVIDER` انتخاب می‌شود: `disabled` (پیش‌فرض، بدون تماس خارجی)، `openai` (یا هر endpoint سازگار با OpenAI) یا `ollama`. کلید API هرگز در پاسخ‌ها یا لاگ‌ها برگردانده نمی‌شود.
+
+### `GET /api/v1/ai/status`
+وضعیت ارائه‌دهنده و تنظیمات ناهنجاری/گزارش روزانه (بدون هیچ secret):
+```json
+{
+  "provider": "openai", "enabled": true, "model": "gpt-4o-mini",
+  "base_url": "https://api.openai.com/v1", "api_key_configured": true,
+  "anomaly": { "enabled": true, "method": "hybrid", "interval_sec": 60, "min_samples": 12, "threshold": 3.5 },
+  "daily_report": { "enabled": false, "hour_utc": 7 }
+}
+```
+در حالت `disabled` مقادیر `model` و `base_url` برابر `null` و `enabled=false` هستند.
+
+### `POST /api/v1/ai/incidents/{alert_id}/summary`
+خلاصه حادثه بر اساس هشدار و رویدادهای مرتبط همان میزبان در بازه اطراف زمان هشدار. بدنه اختیاری: `{ "force": false }`.
+```json
+{
+  "alert_id": "ALT-20261216-A1B2C3", "summary": "…", "provider": "openai",
+  "model": "gpt-4o-mini", "cached": false, "events_considered": 16,
+  "generated_at": "2026-12-16T10:00:00+00:00"
+}
+```
+- نتیجه در `alert.ai_summary` ذخیره می‌شود؛ فراخوانی بعدی بدون `force` همان مقدار را با `provider: "cached"`، `model: ""`، `cached: true` و `events_considered: 0` برمی‌گرداند و LLM را صدا نمی‌زند.
+- با `force: true` خلاصه دوباره تولید و جایگزین می‌شود.
+- اگر LLM غیرفعال یا در دسترس نباشد، خلاصه قالبی فارسی با `provider: "fallback"` و `model: ""` برمی‌گردد (خطا نمی‌دهد).
+- `404` با `detail: "هشدار پیدا نشد"` اگر هشدار وجود نداشته باشد.
+
+### `GET /api/v1/ai/reports/daily?date=YYYY-MM-DD`
+گزارش یک روز کامل UTC (پیش‌فرض: دیروز). پاسخ `DailyReportOut`:
+```json
+{
+  "date": "2026-12-16", "generated_at": "2026-12-17T07:00:00+00:00",
+  "provider": "openai", "model": "gpt-4o-mini", "narrative": "…",
+  "stats": {
+    "date": "2026-12-16",
+    "events": { "total": 25, "active_hosts": 1, "by_type": { "network.sample": 25 }, "by_host": { "PC-01": 25 }, "timeline": [ { "hour": 0, "events": 0, "alerts": 0 } ] /* 24 entries: hour 0..23 */ },
+    "alerts": { "total": 1, "open": 1, "acknowledged": 0, "by_severity": { "high": 1 }, "by_category": { "TRAFFIC_ANOMALY": 1 } },
+    "anomalies": { "total": 1, "by_host": { "PC-01": 1 } },
+    "agents": { "total": 1 }
+  }
+}
+```
+`narrative` از LLM تولید می‌شود و در نبود آن/خطای LLM، متن قالبی فارسی با `provider: "fallback"` است. `stats` همیشه از دیتابیس محاسبه می‌شود. تاریخ نامعتبر → `422`.
+
+### `POST /api/v1/ai/chat`
+بدنه (فقط همین فیلدها مجاز است):
+```json
+{ "message": "وضعیت امنیتی چیست؟", "history": [ { "role": "user", "content": "سلام" } ], "use_context": true }
+```
+- `message`: ۱ تا ۴۰۰۰ نویسه · `history`: حداکثر ۲۰ پیام با `role` در `user|assistant` و `content` ۱ تا ۲۰۰۰ نویسه (۱۰ پیام آخر برای LLM ارسال می‌شود) · `use_context`: پیش‌فرض `true`؛ در صورت true یک snapshot از پلتفرم (Agentها، هشدارهای باز، ناهنجاری‌ها، آمار ۲۴ ساعته) داخل بلوک داده نامعتمد به system prompt اضافه می‌شود.
+```json
+{ "reply": "…", "provider": "openai", "model": "gpt-4o-mini", "used_context": true }
+```
+- `503` اگر ارائه‌دهنده فعال نباشد: `"ارائه‌دهنده هوش مصنوعی فعال نیست؛ SENTINEL_AI_PROVIDER را تنظیم کنید"`.
+- `502` اگر تماس با LLM شکست بخورد: `"ارتباط با ارائه‌دهنده هوش مصنوعی ناموفق بود: {علت}"`.
+
+### `POST /api/v1/ai/anomalies/scan`
+اجرای یک اسکن قطعی (deterministic) روی رویدادهای `network.sample` ذخیره‌شده. پاسخ:
+```json
+{ "hosts_scanned": 1, "scanned_events": 13, "anomalies_created": 1, "alerts_created": 1 }
+```
+- برای هر میزبان نمونه‌های `network.sample` در پنجره `SENTINEL_ANOMALY_LOOKBACK_HOURS` (نسبت به جدیدترین نمونه) به ترتیب زمانی بازپخش می‌شوند؛ baseline تا رسیدن به `SENTINEL_ANOMALY_MIN_SAMPLES` ساخته می‌شود و نمونه‌های ناهنجار به baseline اضافه نمی‌شوند.
+- روش‌ها: `zscore`، `isolation_forest` (Isolation Forest پیاده‌سازی‌شده در پایتون خالص با seed ثابت) یا `hybrid` (پیش‌فرض؛ OR منطقی دو روش). ویژگی‌ها: `bytes_sent_delta`, `bytes_recv_delta`, `total_conns`, `listening_ports`.
+- برای هر ناهنجاری جدید رکورد `anomalies` و یک هشدار با `category: "TRAFFIC_ANOMALY"`، `severity: "high"` و `detail.rule_id: "ai-traffic-anomaly"` ساخته می‌شود (اعلان تلگرام طبق حالت notifier).
+- اسکن idempotent است: هر `event_id` فقط یک بار ثبت می‌شود؛ اسکن مجدد `anomalies_created: 0` می‌دهد.
+- `409` اگر `SENTINEL_ANOMALY_ENABLED=false` باشد: `"تشخیص ناهنجاری غیرفعال است"`.
+- علاوه بر مسیر دستی، یک task پس‌زمینه هر `SENTINEL_ANOMALY_INTERVAL_SEC` ثانیه (پس از اولین انتظار) همین اسکن را اجرا می‌کند.
+
+### `GET /api/v1/ai/anomalies`
+پارامترها: `host_id`، `alert_id`، `limit` (۱ تا ۲۰۰، پیش‌فرض ۵۰)، `offset`. جدیدترین اول:
+```json
+{
+  "items": [
+    {
+      "id": 1, "event_id": 25, "host_id": "PC-01",
+      "ts": "2026-12-16T10:24:00+00:00", "detected_at": "2026-12-16T10:25:00+00:00",
+      "method": "hybrid", "score": 22078.03,
+      "features": { "bytes_sent_delta": 950000.0, "bytes_recv_delta": 1000.0, "total_conns": 250.0, "listening_ports": 3.0 },
+      "reasons": ["…"], "alert_id": "ALT-20261216-8E339E"
+    }
+  ],
+  "total": 1, "limit": 50, "offset": 0
+}
+```
+
+### هشدارهای ناهنجاری
+هشدارهای ساخته‌شده با `GET /api/v1/alerts?category=TRAFFIC_ANOMALY` قابل دریافت‌اند؛ `detail` شامل `event_id, method, score, reasons, features, rule_id, rule_name, anomaly_id` است. متن خلاصه AI پس از تولید در فیلد `ai_summary` همان هشدار دیده می‌شود.
+
 ## فازهای بعدی (طرح)
-- فاز ۳: `/api/v1/ai/incidents/{id}/summary`، `/api/v1/ai/chat` · فاز ۴: `/api/v1/agents/{id}/actions` + WebSocket `/ws/agents/{id}` + `/api/v1/playbooks` · فاز ۵: `/api/v1/threat-intel`، `/api/v1/compliance/report`، `/api/v1/yara/rules`.
+- فاز ۴: `/api/v1/agents/{id}/actions` + WebSocket `/ws/agents/{id}` + `/api/v1/playbooks` · فاز ۵: `/api/v1/threat-intel`، `/api/v1/compliance/report`، `/api/v1/yara/rules`.
