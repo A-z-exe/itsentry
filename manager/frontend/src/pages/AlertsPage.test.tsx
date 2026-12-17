@@ -107,6 +107,44 @@ describe('AlertsPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('سرویس در دسترس نیست');
   });
 
+  it('generates an AI summary for an alert and shows it in the table', async () => {
+    const user = userEvent.setup();
+    seedAuth();
+    const fetchMock = mockFetch(
+      withMe((request) => {
+        if (request.url.pathname === '/api/v1/alerts') {
+          return alertsBody();
+        }
+        if (
+          request.method === 'POST' &&
+          request.url.pathname === `/api/v1/ai/incidents/${sampleAlert.id}/summary`
+        ) {
+          return {
+            body: {
+              alert_id: sampleAlert.id,
+              summary: 'خلاصه تولیدشده توسط مدل',
+              provider: 'openai',
+              model: 'gpt-4o-mini',
+              cached: false,
+              events_considered: 3,
+              generated_at: '2026-12-16T09:05:00Z',
+            },
+          };
+        }
+        return undefined;
+      }),
+    );
+    renderApp('/alerts');
+
+    const table = await screen.findByRole('table');
+    await user.click(within(table).getByRole('button', { name: 'خلاصه AI' }));
+    expect(await within(table).findByText('خلاصه AI: خلاصه تولیدشده توسط مدل')).toBeInTheDocument();
+    const summaryCall = fetchMock.calls.find((call) =>
+      call.url.pathname.includes('/ai/incidents/'),
+    );
+    expect(summaryCall?.body).toEqual({ force: false });
+  });
+
   it('applies severity and acknowledgement filters', async () => {
     const user = userEvent.setup();
     seedAuth();

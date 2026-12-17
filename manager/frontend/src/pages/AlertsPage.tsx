@@ -27,6 +27,7 @@ export function AlertsPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [ackingId, setAckingId] = useState<string | null>(null);
+  const [summarizingId, setSummarizingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -63,6 +64,23 @@ export function AlertsPage() {
       setActionError(errorMessage(err));
     } finally {
       setAckingId(null);
+    }
+  };
+
+  const handleSummarize = async (alertId: string) => {
+    setSummarizingId(alertId);
+    setActionError(null);
+    try {
+      const response = await api.summarizeIncident(alertId);
+      setAlerts((current) =>
+        current.map((alert) =>
+          alert.id === response.alert_id ? { ...alert, ai_summary: response.summary } : alert,
+        ),
+      );
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setSummarizingId(null);
     }
   };
 
@@ -216,18 +234,29 @@ export function AlertsPage() {
                       )}
                     </td>
                     <td>
-                      {alert.acknowledged ? (
-                        <span className="text-xs text-slate-500">{EMPTY_VALUE}</span>
-                      ) : (
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
-                          className="btn-primary btn-small whitespace-nowrap"
-                          disabled={ackingId === alert.id}
-                          onClick={() => void handleAck(alert.id)}
+                          className="btn-ghost btn-small whitespace-nowrap"
+                          disabled={summarizingId === alert.id}
+                          onClick={() => void handleSummarize(alert.id)}
+                          title="تولید خلاصه هوشمند برای این هشدار"
                         >
-                          {ackingId === alert.id ? 'در حال ثبت…' : 'تأیید'}
+                          {summarizingId === alert.id ? 'در حال تولید…' : 'خلاصه AI'}
                         </button>
-                      )}
+                        {alert.acknowledged ? (
+                          <span className="text-xs text-slate-500">{EMPTY_VALUE}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn-primary btn-small whitespace-nowrap"
+                            disabled={ackingId === alert.id}
+                            onClick={() => void handleAck(alert.id)}
+                          >
+                            {ackingId === alert.id ? 'در حال ثبت…' : 'تأیید'}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

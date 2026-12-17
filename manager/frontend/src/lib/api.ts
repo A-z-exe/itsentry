@@ -1,9 +1,16 @@
 import type {
   AgentDetail,
   AgentListResponse,
+  AIStatus,
   AlertAckResponse,
   AlertListResponse,
+  AnomalyListResponse,
+  AnomalyScanResponse,
+  ChatMessage,
+  ChatResponse,
+  DailyReport,
   EventListResponse,
+  IncidentSummary,
   LoginResponse,
   RuleDefinition,
   RuleExportResponse,
@@ -68,6 +75,13 @@ export interface RuleQuery {
   enabled?: boolean;
   event_type?: string;
   severity?: string;
+}
+
+export interface AnomalyQuery {
+  host_id?: string;
+  alert_id?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export type RuleDocumentFormat = 'auto' | 'yaml' | 'json';
@@ -265,5 +279,29 @@ export const api = {
   },
   resetRules(): Promise<RuleResetResponse> {
     return request<RuleResetResponse>('/rules/reset', { method: 'POST' });
+  },
+  aiStatus(): Promise<AIStatus> {
+    return request<AIStatus>('/ai/status');
+  },
+  summarizeIncident(alertId: string, force = false): Promise<IncidentSummary> {
+    return request<IncidentSummary>(`/ai/incidents/${encodeURIComponent(alertId)}/summary`, {
+      method: 'POST',
+      body: { force },
+    });
+  },
+  dailyReport(date?: string): Promise<DailyReport> {
+    return request<DailyReport>(`/ai/reports/daily${buildQuery({ date })}`);
+  },
+  chat(message: string, history: ChatMessage[] = [], useContext = true): Promise<ChatResponse> {
+    return request<ChatResponse>('/ai/chat', {
+      method: 'POST',
+      body: { message, history, use_context: useContext },
+    });
+  },
+  scanAnomalies(): Promise<AnomalyScanResponse> {
+    return request<AnomalyScanResponse>('/ai/anomalies/scan', { method: 'POST' });
+  },
+  listAnomalies(params: AnomalyQuery = {}): Promise<AnomalyListResponse> {
+    return request<AnomalyListResponse>(`/ai/anomalies${buildQuery({ ...params })}`);
   },
 };

@@ -185,3 +185,111 @@ export interface RuleResetResponse {
   ok: boolean;
   rules: RuleItem[];
 }
+
+export type AIProvider = 'disabled' | 'openai' | 'ollama' | string;
+
+export interface AIAnomalyStatus {
+  enabled: boolean;
+  method: string;
+  interval_sec: number;
+  min_samples: number;
+  threshold: number;
+}
+
+export interface AIDailyReportStatus {
+  enabled: boolean;
+  hour_utc: number;
+}
+
+export interface AIStatus {
+  provider: AIProvider;
+  enabled: boolean;
+  model: string | null;
+  base_url: string | null;
+  api_key_configured: boolean;
+  anomaly: AIAnomalyStatus;
+  daily_report: AIDailyReportStatus;
+}
+
+export interface IncidentSummary {
+  alert_id: string;
+  summary: string;
+  provider: string;
+  model: string;
+  cached: boolean;
+  events_considered: number;
+  generated_at: string;
+}
+
+export interface AnomalyItem {
+  id: number;
+  event_id: number;
+  host_id: string;
+  ts: string;
+  detected_at: string;
+  method: string;
+  score: number;
+  features: Record<string, unknown>;
+  reasons: string[];
+  alert_id: string | null;
+}
+
+export interface AnomalyListResponse {
+  items: AnomalyItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface AnomalyScanResponse {
+  hosts_scanned: number;
+  scanned_events: number;
+  anomalies_created: number;
+  alerts_created: number;
+}
+
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface ChatResponse {
+  reply: string;
+  provider: string;
+  model: string;
+  used_context: boolean;
+}
+
+export interface DailyReportStats {
+  date?: string;
+  events: {
+    total: number;
+    active_hosts: number;
+    by_type: Record<string, number>;
+    by_host: Record<string, number>;
+    timeline?: Array<{ hour: number; events: number; alerts: number }>;
+  };
+  alerts: {
+    total: number;
+    open: number;
+    acknowledged: number;
+    by_severity: Record<string, number>;
+    by_category: Record<string, number>;
+  };
+  anomalies: {
+    total: number;
+    by_host: Record<string, number>;
+  };
+  agents: {
+    total: number;
+  };
+}
+
+export interface DailyReport {
+  date: string;
+  generated_at: string;
+  provider: string;
+  model: string;
+  narrative: string;
+  stats: DailyReportStats;
+}

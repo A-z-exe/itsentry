@@ -12,6 +12,7 @@ const NAV_ITEMS = [
   { to: '/events', label: 'رویدادها', end: false },
   { to: '/alerts', label: 'هشدارها', end: false },
   { to: '/rules', label: 'قوانین', end: false },
+  { to: '/assistant', label: 'دستیار هوش مصنوعی', end: false },
 ];
 
 function ShieldIcon() {
