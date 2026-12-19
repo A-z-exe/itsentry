@@ -5,9 +5,12 @@ import { AgentDetailPage } from './pages/AgentDetailPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { AssistantPage } from './pages/AssistantPage';
+import { AuditPage } from './pages/AuditPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { EventsPage } from './pages/EventsPage';
 import { LoginPage } from './pages/LoginPage';
+import { PlaybooksPage } from './pages/PlaybooksPage';
+import { ResponsePage } from './pages/ResponsePage';
 import { RulesPage } from './pages/RulesPage';
 
 export function App() {
@@ -27,6 +30,9 @@ export function App() {
         <Route path="events" element={<EventsPage />} />
         <Route path="alerts" element={<AlertsPage />} />
         <Route path="rules" element={<RulesPage />} />
+        <Route path="response" element={<ResponsePage />} />
+        <Route path="playbooks" element={<PlaybooksPage />} />
+        <Route path="audit" element={<AuditPage />} />
         <Route path="assistant" element={<AssistantPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

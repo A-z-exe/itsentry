@@ -1,0 +1,47 @@
+# Sentinel built-in response playbooks (Phase 4).
+# Seeded once into the `playbooks` table and manageable through /api/v1/playbooks.
+# Built-in playbooks ship DISABLED on purpose: autonomous containment must be
+# explicitly enabled by an administrator after reviewing the legal notes in
+# docs/SECURITY.md. Enable them from the dashboard or via PATCH /api/v1/playbooks/{id}.
+version: 1
+playbooks:
+  - id: auto-isolate-critical
+    name: "قرنطینه خودکار میزبان در هشدارهای بحرانی"
+    description: "با فعال‌سازی، هشدارهای بحرانی (پروسه مشکوک، تغییر فایل حساس، دسترسی به هانی‌پات) میزبان را از شبکه جدا می‌کنند."
+    enabled: false
+    priority: 100
+    auto_approve: true
+    trigger:
+      categories:
+        - SUSPICIOUS_PROC
+        - SENSITIVE_FILE_CHANGE
+        - HONEYPOT_TOUCHED
+        - PANEL_ACCESS_ATTEMPT
+      severities:
+        - critical
+    actions:
+      - kind: network_isolate
+        params:
+          allow_manager: true
+          reason: "auto-isolate-critical playbook"
+
+  - id: quarantine-suspicious-process
+    name: "قرنطینه خودکار پروسه مشکوک"
+    description: "بستن پروسه مشکوک گزارش‌شده (بر اساس pid موجود در جزئیات هشدار) و جداسازی میزبان."
+    enabled: false
+    priority: 90
+    auto_approve: true
+    trigger:
+      categories:
+        - SUSPICIOUS_PROC
+      severities:
+        - high
+        - critical
+    actions:
+      - kind: kill_process
+        params:
+          pid: "{{detail.pid}}"
+      - kind: network_isolate
+        params:
+          allow_manager: true
+          reason: "quarantine-suspicious-process playbook"

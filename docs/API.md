@@ -363,5 +363,207 @@ Agent جدید در `agents` ساخته (upsert) و `last_seen`/`is_online=true`
 ### هشدارهای ناهنجاری
 هشدارهای ساخته‌شده با `GET /api/v1/alerts?category=TRAFFIC_ANOMALY` قابل دریافت‌اند؛ `detail` شامل `event_id, method, score, reasons, features, rule_id, rule_name, anomaly_id` است. متن خلاصه AI پس از تولید در فیلد `ai_summary` همان هشدار دیده می‌شود.
 
-## فازهای بعدی (طرح)
-- فاز ۴: `/api/v1/agents/{id}/actions` + WebSocket `/ws/agents/{id}` + `/api/v1/playbooks` · فاز ۵: `/api/v1/threat-intel`، `/api/v1/compliance/report`، `/api/v1/yara/rules`.
+## پاسخ به حادثه (Response) — فاز ۴
+
+همه مسیرهای این بخش نیازمند JWT کاربر (🔒) هستند مگر آن‌که با «Agent» مشخص شده باشند. تغییرات (ایجاد/تأیید/لغو/صدور مجدد توکن اقدام، ایجاد/ویرایش/حذف/import/reset/اجرای پلی‌بوک و تغییر قوانین) فقط برای نقش `admin` مجاز است؛ کاربر `analyst` دسترسی خواندنی دارد و روی این مسیرها و `GET /api/v1/audit` پاسخ `403` با `detail: "این عملیات فقط برای مدیران مجاز است"` می‌گیرد. مسیرهای Agent با `X-Agent-Key` یا Agent JWT (مقید به همان `host_id`) احراز هویت می‌شوند.
+
+### انواع اقدام و پارامترها
+
+| `kind` | حساس (تأیید دو مرحله‌ای) | پارامترها | توضیح |
+|---|---|---|---|
+| `kill_process` | ✅ | `pid` (عدد صحیح ۴ تا ۲۱۴۷۴۸۳۶۴۷، الزامی)، `name` (اختیاری، حداکثر ۲۵۵)، `force` (بولین اختیاری) | خاتمه پردازه روی Agent |
+| `network_isolate` | ✅ | `allow_manager` (بولین)، `reason` (حداکثر ۲۵۵) | قطع شبکه میزبان (نیازمند گیت Agent) |
+| `network_restore` | — | — | بازگردانی شبکه |
+| `screen_capture` | ✅ | `monitor` (۰ تا ۱۶)، `format` (`png`/`jpeg`)، `max_width` (۶۴ تا ۱۶۳۸۴) | تصویر صفحه (نیازمند Pillow) |
+| `quarantine_file` | ✅ | `path` (الزامی، حداکثر ۱۰۲۴)، `reason` (اختیاری، حداکثر ۲۵۵) | انتقال فایل به قرنطینه |
+| `restore_file` | — | `quarantine_id` (الزامی، حداکثر ۱۲۸) | بازگردانی فایل از قرنطینه |
+
+- پارامترهای اضافی/نامعتبر یا نوع ناشناخته → `422` (اعتبارسنجی Pydantic) یا `400` (خطای `ActionParamError` در سرویس)؛ پارامترهای رشته‌ای trim می‌شوند و `params` پاک‌سازی‌شده ذخیره می‌شود.
+- لیست حساس پیش‌فرض با `SENTINEL_ACTION_CONFIRM_REQUIRED_KINDS` قابل تغییر است (پیش‌فرض `kill_process,network_isolate,quarantine_file,screen_capture`).
+- با `SENTINEL_RESPONSE_ENABLED=false` ایجاد اقدام (دستی یا از پلی‌بوک) با `400` (`response actions are disabled`) رد می‌شود.
+
+### چرخه وضعیت اقدام
+
+```
+pending_confirmation ──confirm(توکن درست)──► pending ──agent pending──► delivered ──نتیجه──► completed | failed
+        │                                     │
+        ├─ cancel ─► cancelled                ├─ cancel ─► cancelled
+        └─ انقضای مهلت تأیید ─► expired       └─ انقضای مهلت تحویل ─► expired
+```
+
+- اقدامات حساس در وضعیت `pending_confirmation` ساخته می‌شوند و توکن یک‌بارمصرف (۳۲ بایت تصادفی `secrets.token_urlsafe(24)`) فقط یک بار در پاسخ ایجاد یا صدور مجدد برگردانده می‌شود. در دیتابیس فقط SHA-256 توکن ذخیره می‌شود و توکن هرگز در `ActionOut`، push وب‌سوکت، رویدادها یا لاگ‌ها نمی‌آید.
+- اقدامات غیرحساس مستقیماً `pending` می‌شوند و `confirmation_token: null` برمی‌گردانند.
+- مهلت تأیید `SENTINEL_ACTION_CONFIRMATION_TTL_SEC` (پیش‌فرض ۳۰۰ ثانیه) و مهلت تحویل `SENTINEL_ACTION_DELIVERY_TTL_SEC` (پیش‌فرض ۳۶۰۰ ثانیه) است. اقدامات منقضی در اولین لیست/تأیید/تحویل/ثبت نتیجه به `expired` تبدیل می‌شوند.
+- صدور مجدد توکن (`POST /{id}/confirmation-token`) توکن قبلی را باطل می‌کند (هش جایگزین می‌شود) و فقط روی اقدام در وضعیت `pending_confirmation` مجاز است؛ در غیر این صورت `409`.
+- `confirm` روی اقدام `cancelled`/`completed`/`expired` یا هر وضعیت غیرمنتظر `409` می‌دهد؛ توکن اشتباه/کهنه/منقضی‌شده `400` (`کد تأیید نامعتبر است`)؛ اگر مهلت تأیید در لحظه تأیید گذشته باشد اقدام `expired` شده و `409` برمی‌گردد. اقدام `pending_confirmation` که مهلتش گذشته باشد نیز در `confirm` ابتدا `expired` و سپس `409` می‌شود.
+- `cancel` فقط از وضعیت‌های `pending_confirmation` یا `pending` مجاز است (`409` در غیر این صورت) و توکن تأیید را پاک می‌کند.
+
+### `ActionOut` (نمای اقدام)
+
+```json
+{
+  "id": "act_3f9c2a7b1d4e5f60", "host_id": "PC-ENG-07", "kind": "kill_process",
+  "params": { "pid": 1234, "name": "notepad.exe" },
+  "status": "completed", "source": "manual",
+  "alert_id": "ALT-20261219-A1B2C3", "playbook_id": null, "playbook_run_id": null,
+  "requested_by": "admin", "requested_role": "admin",
+  "confirmed_by": "admin", "confirmed_at": "2026-12-19T10:00:05+00:00",
+  "created_at": "2026-12-19T10:00:00+00:00",
+  "delivered_at": "2026-12-19T10:00:07+00:00", "completed_at": "2026-12-19T10:00:08+00:00",
+  "expires_at": "2026-12-19T11:00:00+00:00", "confirmation_expires_at": null,
+  "result": { "pid": 1234, "name": "notepad.exe", "terminated": true, "dry_run": false },
+  "error": null
+}
+```
+
+- `source`: `manual` (ساخت دستی) یا `playbook`. `requested_by`: نام کاربر سازنده یا `system` (برای playbook). `confirmed_by`: نام کاربر تأییدکننده یا `playbook:auto_approve` (برای اقدامات حساس پلی‌بوک با `auto_approve=true`).
+- `params` در اقدامات پلی‌بوک پس از رندر تمپلیت ذخیره می‌شود.
+
+### مسیرهای اقدام (کاربر)
+
+| متد و مسیر | دسترسی | توضیح |
+|---|---|---|
+| `GET /api/v1/actions` | 🔒 | لیست اقدامات (جدیدترین اول)؛ فیلترهای `host_id`، `kind`، `status`؛ صفحه‌بندی `limit` (۱ تا ۲۰۰، پیش‌فرض ۵۰) و `offset`. پاسخ: `{ "items": [ActionOut], "total": n, "limit": 50, "offset": 0 }`. پیش از پاسخ، اقدامات منقضی به `expired` تبدیل می‌شوند |
+| `POST /api/v1/actions` | 🔒 admin | ورودی `{ "host_id", "kind", "params": {...}, "alert_id": null }` (فیلد اضافی ممنوع → `422`). پاسخ `201`: `{ "action": ActionOut, "confirmation_token": "<token>" \| null, "confirmation_expires_at": "..." \| null }`. خطاها: `400` پارامتر/تنظیمات نامعتبر یا `alert_id` متعلق به میزبان دیگر (`"هشدار انتخاب‌شده متعلق به این Agent نیست"`)، `403` غیرمدیر، `404` Agent یا هشدار ناشناخته (`"Agent پیدا نشد"` / `"هشدار پیدا نشد"`)، `422` ورودی نامعتبر. اگر اقدام مستقیم `pending` شود بلافاصله از طریق WebSocket به Agent همان میزبان push می‌شود |
+| `GET /api/v1/actions/{action_id}` | 🔒 | یک اقدام؛ `404` (`"اقدام پیدا نشد"`) اگر نباشد |
+| `POST /api/v1/actions/{action_id}/confirmation-token` | 🔒 admin | صدور مجدد توکن تأیید؛ توکن قبلی باطل می‌شود. پاسخ `200`: `{ "action": ActionOut, "confirmation_token": "<token>", "confirmation_expires_at": "..." }`. `404` اگر نباشد، `409` اگر در وضعیت `pending_confirmation` نباشد |
+| `POST /api/v1/actions/{action_id}/confirm` | 🔒 admin | ورودی `{ "token": "<token>" }`. با توکن درست اقدام `pending` و `confirmed_by/confirmed_at` ثبت و push وب‌سوکت انجام می‌شود؛ پاسخ `200` با `ActionOut`. `400` توکن نامعتبر/کهنه، `404` اقدام ناشناخته، `409` وضعیت نامعتبر یا انقضای مهلت |
+| `POST /api/v1/actions/{action_id}/cancel` | 🔒 admin | لغو اقدام در انتظار؛ پاسخ `200` با `ActionOut` (`status: "cancelled"`، `error: "cancelled by <username>"`). `404` ناموجود، `409` در وضعیت غیرقابل‌لغو |
+
+### تحویل و نتیجه از سمت Agent
+
+| متد و مسیر | دسترسی | توضیح |
+|---|---|---|
+| `GET /api/v1/agents/{host_id}/actions/pending` | Agent | اقدامات `pending` همان میزبان به ترتیب `created_at, id`؛ همه را به `delivered` تبدیل و `delivered_at` را ثبت می‌کند. پاسخ: `{ "host_id": "...", "actions": [ { "id", "kind", "params", "alert_id", "playbook_id", "created_at", "expires_at" } ] }`. `403` اگر `host_id` با توکن Agent نخواند، `404` اگر Agent ثبت نشده باشد |
+| `POST /api/v1/agents/{host_id}/actions/{action_id}/result` | Agent | ورودی `{ "status": "completed" \| "failed", "result": {...}, "error": null }` (فیلد اضافی ممنوع). پاسخ `200` با `ActionOut`. `404` اقدام ناشناخته، `409` اگر اقدام متعلق به میزبان دیگر باشد یا در وضعیت `pending_confirmation`/`expired`/`cancelled` باشد (`"این اقدام دیگر قابل تکمیل نیست"`)، `400` اگر `status` مجاز نباشد یا اندازه `result` از `SENTINEL_MAX_ACTION_RESULT_BYTES` (پیش‌فرض ۲٬۰۰۰٬۰۰۰ بایت) بیشتر شود |
+
+- ثبت نتیجه **idempotent** است: اگر اقدام قبلاً `completed`/`failed` باشد همان اقدام بدون تغییر برگردانده می‌شود (رویداد/ممیزی تکراری ساخته نمی‌شود).
+- ثبت نتیجه یک رویداد `response.action_result` برای همان `host_id` با payload زیر می‌سازد (خلاصه `result` با `SENTINEL_ACTION_RESULT_EVENT_MAX_CHARS`، پیش‌فرض ۴۰۰۰ نویسه، بریده می‌شود و رشته‌های بلندتر از ۲۵۶ نویسه با `<N chars>` خلاصه می‌شوند):
+```json
+{
+  "action_id": "act_3f9c2a7b1d4e5f60", "kind": "kill_process", "status": "completed",
+  "source": "manual", "alert_id": null, "playbook_id": null, "error": null,
+  "result": { "pid": 1234, "name": "notepad.exe", "terminated": true, "dry_run": false }
+}
+```
+- همچنین یک رکورد ممیزی `action.result` با `actor: "agent:<host_id>"`، `actor_role: "agent"` و `outcome` برابر `success` (برای `completed`) یا `failure` (برای `failed`) ثبت می‌شود.
+
+### WebSocket دستورات real-time
+
+`WS /api/v1/ws/agents/{host_id}?token=<agent JWT>` (یا هدر `Authorization: Bearer <agent JWT>`).
+
+- توکن باید Agent JWT با `scope="agent"` و `host_id` برابر مسیر باشد؛ در غیر این صورت (نبود/نامعتبر بودن توکن `4401`، توکن کاربر یا `host_id` ناهمخوان `4403`، Agent ناشناخته `4404`) اتصال پیش از accept بسته می‌شود و handshake با HTTP `403` رد می‌شود.
+- پس از اتصال، سرور پیام `{ "type": "connected", "host_id": "...", "pending_actions": n }` را می‌فرستد (`pending_actions` تعداد اقدامات `pending` بدون علامت‌زدن آن‌ها).
+- پیام‌های کلاینت → سرور:
+  - `{ "type": "ping" }` → پاسخ `{ "type": "pong" }`
+  - `{ "type": "result", "action_id": "...", "status": "completed"|"failed", "result": {...}, "error": null }` → همان اعتبارسنجی و ثبت ایدمپوتنت مسیر REST؛ پاسخ `{ "type": "result_ack", "action_id": "...", "ok": true, "status": "completed" }` یا در خطا `{ "type": "result_ack", "action_id": "...", "ok": false, "detail": "..." }`
+- پیام‌های سرور → Agent: `{ "type": "action", "action": { id, host_id, kind, params, status, alert_id, playbook_id, created_at, expires_at } }` بلافاصله پس از ایجاد اقدام `pending` (دستی غیرحساس)، تأیید اقدام حساس یا ایجاد اقدام توسط پلی‌بوک. این snapshot هرگز توکن یا هش توکن تأیید را ندارد.
+- خطاها: JSON نامعتبر → `{ "type": "error", "detail": "invalid JSON message" }`؛ پیام غیرشیء → `"message must be an object"`؛ نوع ناشناخته → `"unsupported message type"`؛ پیام `result` ناقص → `"result messages require action_id and status completed|failed"`.
+- WebSocket جایگزین polling نیست: Agent همچنان می‌تواند با `GET .../actions/pending` اقدامات را دریافت و با REST نتیجه را ثبت کند.
+
+### Playbook (SOAR سبک با YAML)
+
+سند پلی‌بوک (YAML یا JSON) یک شیء `{ "version": 1, "playbooks": [ ... ] }`، یک لیست از پلی‌بوک‌ها یا یک پلی‌بوک تکی است. خواندن با `yaml.safe_load` انجام می‌شود و اعتبارسنجی سخت‌گیرانه (`extra="forbid"`) دارد:
+
+```yaml
+version: 1
+playbooks:
+  - id: quarantine-suspicious-process   # ^[a-z][a-z0-9_-]{1,63}$
+    name: "قرنطینه پروسه مشکوک"
+    description: "..."
+    enabled: false                      # پیش‌فرض true برای ساخت دستی؛ built-inها false
+    priority: 90                        # -1000 تا 1000
+    auto_approve: false                 # اگر true، اقدامات حساس بدون تأیید دستی صف می‌شوند
+    trigger:
+      categories: [SUSPICIOUS_PROC]     # خالی = هر دسته‌ای
+      severities: [high, critical]      # خالی = هر شدتی (critical|high|medium|warning|low)
+    actions:                            # ۱ تا ۱۰ اقدام
+      - kind: kill_process
+        params: { pid: "{{detail.pid}}" }   # تمپلیت از زمینه هشدار/میزبان
+```
+
+- تمپلیت‌ها به شکل `{{detail.pid}}`، `{{alert.id}}`، `{{alert.category}}`، `{{alert.severity}}`، `{{host_id}}`، `{{user}}` و... از زمینه `{host_id, user, detail, alert}` رندر می‌شوند؛ تمپلیت حل‌نشده باعث شکست همان step می‌شود (عمق تودرتویی حداکثر ۸).
+- در اجرای خودکار (هنگام ساخت هشدار جدید در ingest یا اسکن ناهنجاری): همه پلی‌بوک‌های `enabled` به ترتیب `priority` نزولی سپس `id` بررسی می‌شوند؛ اگر `trigger` با `(category, severity)` هشدار مطابقت کند، پلی‌بوک اجرا می‌شود. هر اقدام ساخته‌شده `source: "playbook"`، `requested_by: "system"`، `requested_role: "playbook"` دارد و در صورت `auto_approve=true` اقدامات حساس با `confirmed_by: "playbook:auto_approve"` مستقیماً `pending` می‌شوند؛ در غیر این صورت `pending_confirmation` می‌مانند. این رفتار با `SENTINEL_PLAYBOOK_ENABLED=false` یا `SENTINEL_RESPONSE_ENABLED=false` غیرفعال می‌شود.
+- وضعیت‌های `PlaybookRun`: `completed` (همه اقدامات ساخته شد)، `partial` (برخی ساخته شد)، `failed` (هیچ اقدامی ساخته نشد؛ `error` شامل خطاها). هر step در `steps` با `kind`/`status` (`queued` یا `failed`) و در صورت موفقیت `action_id`/`action_status` ثبت می‌شود. حذف پلی‌بوک، تاریخچه اجرا را با `playbook_id: null` نگه می‌دارد.
+
+**پلی‌بوک‌های پیش‌فرض (built-in، هنگام seed غیرفعال):**
+
+| id | اولویت | trigger | اقدامات |
+|---|---|---|---|
+| `auto-isolate-critical` | 100 | دسته‌های `SUSPICIOUS_PROC`, `SENSITIVE_FILE_CHANGE`, `HONEYPOT_TOUCHED`, `PANEL_ACCESS_ATTEMPT` با شدت `critical` | `network_isolate` (`allow_manager: true`) |
+| `quarantine-suspicious-process` | 90 | `SUSPICIOUS_PROC` با شدت `high` یا `critical` | `kill_process` (`pid: "{{detail.pid}}"`) و `network_isolate` |
+
+**نمونه `PlaybookOut`:**
+
+```json
+{
+  "id": "quarantine-suspicious-process", "name": "قرنطینه پروسه مشکوک", "description": "...",
+  "enabled": false, "priority": 90, "auto_approve": true, "is_builtin": true,
+  "trigger": { "categories": ["SUSPICIOUS_PROC"], "severities": ["high", "critical"] },
+  "actions": [ { "kind": "kill_process", "params": { "pid": "{{detail.pid}}" } }, { "kind": "network_isolate", "params": {} } ],
+  "definition": { "...": "سند کامل پلی‌بوک" },
+  "created_at": "2026-12-19T10:00:00+00:00", "updated_at": "2026-12-19T10:00:00+00:00"
+}
+```
+
+**نمونه `PlaybookRunOut`:**
+
+```json
+{
+  "id": 7, "playbook_id": "quarantine-suspicious-process", "playbook_name": "قرنطینه پروسه مشکوک",
+  "alert_id": "ALT-20261219-A1B2C3", "host_id": "PC-ENG-07", "status": "completed", "trigger": "alert",
+  "steps": [
+    { "kind": "kill_process", "status": "queued", "action_id": "act_...", "action_status": "pending" },
+    { "kind": "network_isolate", "status": "queued", "action_id": "act_...", "action_status": "pending" }
+  ],
+  "actions_created": 2, "error": null,
+  "started_at": "2026-12-19T10:00:00+00:00", "finished_at": "2026-12-19T10:00:00+00:00"
+}
+```
+
+| متد و مسیر | دسترسی | توضیح |
+|---|---|---|
+| `GET /api/v1/playbooks` | 🔒 | همه پلی‌بوک‌ها به ترتیب اجرا (`priority` نزولی، `id` صعودی): `{ "items": [PlaybookOut], "total": n }` |
+| `POST /api/v1/playbooks` | 🔒 admin | ایجاد پلی‌بوک با بدنه `PlaybookDefinition`؛ پاسخ `201` با `PlaybookOut`، `409` اگر `id` تکراری باشد، `422` ورودی نامعتبر |
+| `GET /api/v1/playbooks/export?format=yaml\|json` | 🔒 | خروجی همه پلی‌بوک‌ها: `{ "format": "yaml", "content": "version: 1\nplaybooks:\n...", "count": n }` (`json` ساختار `{"version": 1, "playbooks": [...]}`) |
+| `POST /api/v1/playbooks/import` | 🔒 admin | ورودی `{ "content": "...", "format": "auto"\|"yaml"\|"json", "overwrite": false }`؛ `auto` با `{`/`[` ابتدای متن JSON را تشخیص می‌دهد وگرنه YAML. پاسخ `200`: `{ "imported": n, "ids": [...] }`. `409` اگر پلی‌بوکی از قبل وجود داشته باشد و `overwrite=false` (`"پلی‌بوک‌های موجود: ... (overwrite=true برای جایگزینی)"`)؛ `422` برای YAML/JSON نامعتبر، شناسه تکراری داخل سند یا نقض اعتبارسنجی؛ `409`/`422` بدون ثبت ممیزی. با `overwrite=true` رکورد موجود به‌روزرسانی می‌شود |
+| `POST /api/v1/playbooks/reset` | 🔒 admin | بازگردانی پلی‌بوک‌های built-in به مقادیر پیش‌فرض (غیرفعال)؛ پاسخ `{ "restored": 2 }` |
+| `GET /api/v1/playbooks/{playbook_id}` | 🔒 | یک پلی‌بوک؛ `404` (`"پلی‌بوک پیدا نشد"`) |
+| `PUT /api/v1/playbooks/{playbook_id}` | 🔒 admin | جایگزینی کامل تعریف؛ `id` بدنه باید با مسیر یکی باشد وگرنه `400`؛ `404` ناموجود، `422` نامعتبر |
+| `PATCH /api/v1/playbooks/{playbook_id}` | 🔒 admin | ویرایش جزئی `{ "enabled"?, "priority"?, "auto_approve"? }`؛ پاسخ `200` با `PlaybookOut` |
+| `DELETE /api/v1/playbooks/{playbook_id}` | 🔒 admin | حذف پلی‌بوک؛ پاسخ `204` بدون بدنه؛ `404` ناموجود |
+| `POST /api/v1/playbooks/{playbook_id}/run` | 🔒 admin | اجرای دستی روی یک میزبان: `{ "host_id": "PC-ENG-01", "alert_id": null }`؛ اجرا حتی برای پلی‌بوک غیرفعال مجاز است. پاسخ `200`: `{ "run": PlaybookRunOut, "actions": [ActionOut] }`. `404` پلی‌بوک/هشدار ناشناخته، `400` `alert_id` متعلق به میزبان دیگر (`"هشدار انتخاب‌شده متعلق به این Agent نیست"`) یا خطای اجرا (از جمله Agent ناشناخته/response غیرفعال). `steps`/`run` حتی در صورت شکست برخی اقدامات با `200` برگردانده می‌شوند |
+| `GET /api/v1/playbooks/runs` | 🔒 | تاریخچه اجرا (جدیدترین اول)؛ فیلترهای `playbook_id`، `host_id`، `alert_id`، `status`، صفحه‌بندی `limit` (۱ تا ۲۰۰، پیش‌فرض ۵۰) و `offset`. پاسخ: `{ "items": [PlaybookRunOut], "total": n, "limit": 50, "offset": 0 }` |
+| `GET /api/v1/playbooks/runs/{run_id}` | 🔒 | یک اجرا؛ `404` (`"اجرای پلی‌بوک پیدا نشد"`) |
+
+### Audit Log (ممیزی)
+
+هر عملیات مدیریتی/حساس با `actor`، `actor_role`، `action`، `resource_type`/`resource_id`، `host_id`، `outcome` (`success`|`failure`|`denied`)، `detail` (JSON، حداکثر ۴۰۰۰ نویسه) و `ip` (اولین hop در `X-Forwarded-For` یا آدرس کلاینت) ثبت می‌شود:
+
+| action | توضیح |
+|---|---|
+| `action.create`, `action.confirm`, `action.cancel`, `action.confirmation_token`, `action.result` | چرخه اقدام؛ تلاش‌های ناموفق/ردشده نیز با `outcome: "failure"` یا `"denied"` ثبت می‌شوند (مثلاً `alert host mismatch` → `denied`) |
+| `playbook.create`, `playbook.update`, `playbook.delete`, `playbook.import`, `playbook.reset`, `playbook.run` | مدیریت و اجرای پلی‌بوک؛ `playbook.run` شامل `run_id`، `trigger`، `status`، `actions_created` و `step_statuses` است |
+| `rule.create`, `rule.update`, `rule.delete`, `rule.import`, `rule.reset` | تغییر قوانین تشخیص (فقط admin؛ خواندن قوانین برای همه کاربران احراز هویت‌شده آزاد است) |
+| `alert.ack` | تأیید هشدار توسط کاربر |
+
+### `GET /api/v1/audit`
+
+فقط `admin` (کاربر `analyst` → `403`). پارامترهای اختیاری: `actor` (حداکثر ۶۴)، `action` (۶۴)، `resource_type` (۳۲)، `host_id` (۶۴)، `outcome` (`success|failure|denied`)، `since`/`until` (ISO-8601 UTC)، `limit` (۱ تا ۵۰۰، پیش‌فرض ۱۰۰)، `offset`. جدیدترین اول:
+
+```json
+{
+  "items": [
+    {
+      "id": 35, "ts": "2026-12-19T10:00:08+00:00", "actor": "admin", "actor_role": "admin",
+      "action": "action.confirm", "resource_type": "agent_action", "resource_id": "act_3f9c2a7b1d4e5f60",
+      "host_id": "PC-ENG-07", "outcome": "success",
+      "detail": { "kind": "kill_process", "requested_by": "admin" }, "ip": "127.0.0.1"
+    }
+  ],
+  "total": 35, "limit": 100, "offset": 0
+}
+```
+
+## فاز ۵ (طرح)
+- `/api/v1/threat-intel`، `/api/v1/compliance/report`، `/api/v1/yara/rules`.

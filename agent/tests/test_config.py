@@ -226,3 +226,43 @@ def test_example_config_file_is_valid() -> None:
     assert config.honeypot_ports == [22, 23, 445, 3389]
     assert config.port_scan_threshold_ports == 10
     assert config.fim_enabled is True
+
+
+def test_phase4_env_overrides_and_defaults() -> None:
+    defaults = AgentConfig(api_key="k")
+    assert defaults.remote_actions_enabled is False
+    assert defaults.allow_network_isolation is False
+    assert defaults.dry_run_actions is False
+    assert defaults.command_poll_interval_sec == 5.0
+    assert defaults.isolation_max_sec == 1800.0
+    assert defaults.quarantine_dir is None
+
+    config = load_config(
+        env={
+            "SENTINEL_REMOTE_ACTIONS_ENABLED": "true",
+            "SENTINEL_COMMAND_POLL_INTERVAL_SEC": "2.5",
+            "SENTINEL_QUARANTINE_DIR": "  C:/quarantine  ",
+            "SENTINEL_ALLOW_NETWORK_ISOLATION": "yes",
+            "SENTINEL_DRY_RUN_ACTIONS": "on",
+            "SENTINEL_ISOLATION_MAX_SEC": "60",
+        }
+    )
+    assert config.remote_actions_enabled is True
+    assert config.command_poll_interval_sec == 2.5
+    assert config.quarantine_dir == "C:/quarantine"
+    assert config.allow_network_isolation is True
+    assert config.dry_run_actions is True
+    assert config.isolation_max_sec == 60.0
+    blank = load_config(
+        env={"SENTINEL_QUARANTINE_DIR": "   ", "SENTINEL_REMOTE_ACTIONS_ENABLED": "0"}
+    )
+    assert blank.quarantine_dir is None
+    assert blank.remote_actions_enabled is False
+
+
+@pytest.mark.parametrize(
+    "field", ["command_poll_interval_sec", "isolation_max_sec", "fim_interval_sec"]
+)
+def test_phase4_intervals_must_be_positive(field: str) -> None:
+    with pytest.raises(ValidationError):
+        AgentConfig(api_key="k", **{field: 0})

@@ -65,9 +65,23 @@ ENV_OVERRIDES: dict[str, str] = {
     "SENTINEL_HONEYPOT_ENABLED": "honeypot_enabled",
     "SENTINEL_HONEYPOT_PORTS": "honeypot_ports",
     "SENTINEL_PORT_SCAN_ENABLED": "port_scan_enabled",
+    "SENTINEL_REMOTE_ACTIONS_ENABLED": "remote_actions_enabled",
+    "SENTINEL_COMMAND_POLL_INTERVAL_SEC": "command_poll_interval_sec",
+    "SENTINEL_QUARANTINE_DIR": "quarantine_dir",
+    "SENTINEL_ALLOW_NETWORK_ISOLATION": "allow_network_isolation",
+    "SENTINEL_DRY_RUN_ACTIONS": "dry_run_actions",
+    "SENTINEL_ISOLATION_MAX_SEC": "isolation_max_sec",
 }
 
-_BOOL_FIELDS = {"verify_tls", "fim_enabled", "honeypot_enabled", "port_scan_enabled"}
+_BOOL_FIELDS = {
+    "verify_tls",
+    "fim_enabled",
+    "honeypot_enabled",
+    "port_scan_enabled",
+    "remote_actions_enabled",
+    "allow_network_isolation",
+    "dry_run_actions",
+}
 
 
 def sanitize_host_id(value: str) -> str:
@@ -119,6 +133,15 @@ class AgentConfig(BaseModel):
     port_scan_window_sec: float = 5.0
     port_scan_interval_sec: float = 2.0
 
+    # Phase 4: remote actions. Disabled by default; destructive operations get
+    # their own safety gates (dry-run / network isolation allow flag).
+    remote_actions_enabled: bool = False
+    command_poll_interval_sec: float = 5.0
+    quarantine_dir: str | None = None
+    allow_network_isolation: bool = False
+    dry_run_actions: bool = False
+    isolation_max_sec: float = 1800.0
+
     batch_size: int = 20
     flush_interval_sec: float = 3.0
     request_timeout_sec: float = 10.0
@@ -169,12 +192,22 @@ class AgentConfig(BaseModel):
         "fim_interval_sec",
         "port_scan_window_sec",
         "port_scan_interval_sec",
+        "command_poll_interval_sec",
+        "isolation_max_sec",
     )
     @classmethod
     def _validate_positive_interval(cls, value: float) -> float:
         if value <= 0:
             raise ValueError("interval values must be greater than zero")
         return value
+
+    @field_validator("quarantine_dir")
+    @classmethod
+    def _normalise_quarantine_dir(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
     @field_validator("fim_debounce_sec")
     @classmethod
@@ -233,7 +266,7 @@ class AgentConfig(BaseModel):
 def _coerce_env_value(field_name: str, raw: str) -> Any:
     if field_name in _BOOL_FIELDS:
         return raw.strip().lower() in {"1", "true", "yes", "on"}
-    if field_name in {"heartbeat_interval_sec"}:
+    if field_name in {"heartbeat_interval_sec", "command_poll_interval_sec", "isolation_max_sec"}:
         return float(raw)
     return raw.strip()
 

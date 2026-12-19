@@ -32,10 +32,21 @@ os.environ["SENTINEL_ANOMALY_MIN_SAMPLES"] = "10"
 os.environ["SENTINEL_ANOMALY_ZSCORE_THRESHOLD"] = "3.5"
 os.environ["SENTINEL_DAILY_REPORT_ENABLED"] = "false"
 os.environ["SENTINEL_DAILY_REPORT_CHECK_SEC"] = "3600"
+os.environ["SENTINEL_RESPONSE_ENABLED"] = "true"
+os.environ["SENTINEL_ACTION_CONFIRMATION_TTL_SEC"] = "300"
+os.environ["SENTINEL_ACTION_DELIVERY_TTL_SEC"] = "3600"
+os.environ["SENTINEL_ACTION_CONFIRM_REQUIRED_KINDS"] = (
+    "kill_process,network_isolate,quarantine_file,screen_capture"
+)
+os.environ["SENTINEL_PLAYBOOK_ENABLED"] = "true"
+os.environ["SENTINEL_MAX_ACTION_RESULT_BYTES"] = "2000000"
+os.environ["SENTINEL_ACTION_RESULT_EVENT_MAX_CHARS"] = "4000"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.config import Settings, get_settings  # noqa: E402
+from app.core.security import hash_password  # noqa: E402
+from app.core.utils import utcnow  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.db.session import SessionLocal, engine  # noqa: E402
 from app.main import app, seed_admin  # noqa: E402
@@ -43,8 +54,10 @@ from app.models.agent import Agent  # noqa: E402
 from app.models.alert import Alert  # noqa: E402
 from app.models.anomaly import Anomaly  # noqa: E402
 from app.models.event import Event  # noqa: E402
+from app.models.user import User  # noqa: E402
 from app.services.llm import LLMClient  # noqa: E402
 from app.services.telegram import TelegramNotifier  # noqa: E402
+from app.services.ws_hub import ActionHub  # noqa: E402
 
 TEST_AGENT_KEY = "test-agent-key"
 TEST_ADMIN_USER = "admin"
@@ -60,6 +73,7 @@ def _clean_state() -> Generator[None, None, None]:
     app.state.alert_engine.reset()
     app.state.notifier = TelegramNotifier(get_settings())
     app.state.llm = LLMClient(get_settings())
+    app.state.action_hub = ActionHub()
     yield
 
 
@@ -85,6 +99,27 @@ def admin_headers(client: TestClient) -> dict[str, str]:
     resp = client.post(
         "/api/v1/auth/login",
         json={"username": TEST_ADMIN_USER, "password": TEST_ADMIN_PASSWORD},
+    )
+    assert resp.status_code == 200, resp.text
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+@pytest.fixture
+def analyst_headers(client: TestClient) -> dict[str, str]:
+    with SessionLocal() as db:
+        db.add(
+            User(
+                username="analyst",
+                hashed_password=hash_password("analyst-test-password"),
+                role="analyst",
+                is_active=True,
+                created_at=utcnow(),
+            )
+        )
+        db.commit()
+    resp = client.post(
+        "/api/v1/auth/login",
+        json={"username": "analyst", "password": "analyst-test-password"},
     )
     assert resp.status_code == 200, resp.text
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}

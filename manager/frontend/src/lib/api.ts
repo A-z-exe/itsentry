@@ -1,4 +1,9 @@
 import type {
+  ActionConfirmationResponse,
+  ActionCreateRequest,
+  ActionCreateResponse,
+  ActionItem,
+  ActionListResponse,
   AgentDetail,
   AgentListResponse,
   AIStatus,
@@ -6,12 +11,21 @@ import type {
   AlertListResponse,
   AnomalyListResponse,
   AnomalyScanResponse,
+  AuditListResponse,
   ChatMessage,
   ChatResponse,
   DailyReport,
   EventListResponse,
   IncidentSummary,
   LoginResponse,
+  PlaybookExportResponse,
+  PlaybookImportResponse,
+  PlaybookItem,
+  PlaybookListResponse,
+  PlaybookPatch,
+  PlaybookResetResponse,
+  PlaybookRunListResponse,
+  PlaybookRunResponse,
   RuleDefinition,
   RuleExportResponse,
   RuleImportResponse,
@@ -84,7 +98,37 @@ export interface AnomalyQuery {
   offset?: number;
 }
 
+export interface ActionQuery {
+  host_id?: string;
+  kind?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface PlaybookRunQuery {
+  playbook_id?: string;
+  host_id?: string;
+  alert_id?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface AuditQuery {
+  actor?: string;
+  action?: string;
+  resource_type?: string;
+  host_id?: string;
+  outcome?: string;
+  since?: string;
+  until?: string;
+  limit?: number;
+  offset?: number;
+}
+
 export type RuleDocumentFormat = 'auto' | 'yaml' | 'json';
+export type TransferDocumentFormat = 'auto' | 'yaml' | 'json';
 
 export function getStoredToken(): string | null {
   try {
@@ -303,5 +347,77 @@ export const api = {
   },
   listAnomalies(params: AnomalyQuery = {}): Promise<AnomalyListResponse> {
     return request<AnomalyListResponse>(`/ai/anomalies${buildQuery({ ...params })}`);
+  },
+  listActions(params: ActionQuery = {}): Promise<ActionListResponse> {
+    return request<ActionListResponse>(`/actions${buildQuery({ ...params })}`);
+  },
+  getAction(actionId: string): Promise<ActionItem> {
+    return request<ActionItem>(`/actions/${encodeURIComponent(actionId)}`);
+  },
+  createAction(body: ActionCreateRequest): Promise<ActionCreateResponse> {
+    return request<ActionCreateResponse>('/actions', { method: 'POST', body });
+  },
+  confirmAction(actionId: string, token: string): Promise<ActionItem> {
+    return request<ActionItem>(`/actions/${encodeURIComponent(actionId)}/confirm`, {
+      method: 'POST',
+      body: { token },
+    });
+  },
+  reissueActionToken(actionId: string): Promise<ActionConfirmationResponse> {
+    return request<ActionConfirmationResponse>(
+      `/actions/${encodeURIComponent(actionId)}/confirmation-token`,
+      { method: 'POST' },
+    );
+  },
+  cancelAction(actionId: string): Promise<ActionItem> {
+    return request<ActionItem>(`/actions/${encodeURIComponent(actionId)}/cancel`, {
+      method: 'POST',
+    });
+  },
+  listPlaybooks(): Promise<PlaybookListResponse> {
+    return request<PlaybookListResponse>('/playbooks');
+  },
+  getPlaybook(playbookId: string): Promise<PlaybookItem> {
+    return request<PlaybookItem>(`/playbooks/${encodeURIComponent(playbookId)}`);
+  },
+  patchPlaybook(playbookId: string, patch: PlaybookPatch): Promise<PlaybookItem> {
+    return request<PlaybookItem>(`/playbooks/${encodeURIComponent(playbookId)}`, {
+      method: 'PATCH',
+      body: patch,
+    });
+  },
+  deletePlaybook(playbookId: string): Promise<void> {
+    return request<void>(`/playbooks/${encodeURIComponent(playbookId)}`, { method: 'DELETE' });
+  },
+  runPlaybook(
+    playbookId: string,
+    body: { host_id: string; alert_id?: string | null },
+  ): Promise<PlaybookRunResponse> {
+    return request<PlaybookRunResponse>(`/playbooks/${encodeURIComponent(playbookId)}/run`, {
+      method: 'POST',
+      body,
+    });
+  },
+  exportPlaybooks(format: 'yaml' | 'json'): Promise<PlaybookExportResponse> {
+    return request<PlaybookExportResponse>(`/playbooks/export${buildQuery({ format })}`);
+  },
+  importPlaybooks(
+    content: string,
+    format: TransferDocumentFormat = 'auto',
+    overwrite = false,
+  ): Promise<PlaybookImportResponse> {
+    return request<PlaybookImportResponse>('/playbooks/import', {
+      method: 'POST',
+      body: { content, format, overwrite },
+    });
+  },
+  resetPlaybooks(): Promise<PlaybookResetResponse> {
+    return request<PlaybookResetResponse>('/playbooks/reset', { method: 'POST' });
+  },
+  listPlaybookRuns(params: PlaybookRunQuery = {}): Promise<PlaybookRunListResponse> {
+    return request<PlaybookRunListResponse>(`/playbooks/runs${buildQuery({ ...params })}`);
+  },
+  listAudit(params: AuditQuery = {}): Promise<AuditListResponse> {
+    return request<AuditListResponse>(`/audit${buildQuery({ ...params })}`);
   },
 };

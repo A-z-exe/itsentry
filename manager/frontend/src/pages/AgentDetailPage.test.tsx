@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { formatNumber } from '../lib/format';
@@ -6,16 +6,25 @@ import {
   mockFetch,
   renderApp,
   sampleAgentDetail,
+  sampleAction,
   sampleAlert,
   seedAuth,
   withMe,
 } from '../test/helpers';
+import type { ActionItem, ActionListResponse } from '../types';
+
+function actionList(items: ActionItem[]): { body: ActionListResponse } {
+  return { body: { items, total: items.length, limit: 25, offset: 0 } };
+}
 
 describe('AgentDetailPage', () => {
   it('renders agent details, active alerts and recent events', async () => {
     seedAuth();
     mockFetch(
       withMe((request) => {
+        if (request.method === 'GET' && request.url.pathname === '/api/v1/actions') {
+          return { body: { items: [], total: 0, limit: 25, offset: 0 } };
+        }
         if (request.url.pathname === '/api/v1/agents/PC-OFFICE-01') {
           return { body: sampleAgentDetail };
         }
@@ -47,6 +56,9 @@ describe('AgentDetailPage', () => {
     };
     const fetchMock = mockFetch(
       withMe((request) => {
+        if (request.method === 'GET' && request.url.pathname === '/api/v1/actions') {
+          return { body: { items: [], total: 0, limit: 25, offset: 0 } };
+        }
         if (request.url.pathname === '/api/v1/agents/PC-OFFICE-01') {
           return { body: sampleAgentDetail };
         }
@@ -78,6 +90,9 @@ describe('AgentDetailPage', () => {
     seedAuth();
     mockFetch(
       withMe((request) => {
+        if (request.method === 'GET' && request.url.pathname === '/api/v1/actions') {
+          return { body: { items: [], total: 0, limit: 25, offset: 0 } };
+        }
         if (request.url.pathname === '/api/v1/agents/PC-OFFICE-01') {
           return { body: sampleAgentDetail };
         }
@@ -98,6 +113,9 @@ describe('AgentDetailPage', () => {
     seedAuth();
     mockFetch(
       withMe((request) => {
+        if (request.method === 'GET' && request.url.pathname === '/api/v1/actions') {
+          return { body: { items: [], total: 0, limit: 25, offset: 0 } };
+        }
         if (request.url.pathname === '/api/v1/agents/NOPE') {
           return { status: 404, body: { detail: 'Agent یافت نشد' } };
         }
@@ -117,6 +135,9 @@ describe('AgentDetailPage', () => {
     seedAuth();
     mockFetch(
       withMe((request) => {
+        if (request.method === 'GET' && request.url.pathname === '/api/v1/actions') {
+          return { body: { items: [], total: 0, limit: 25, offset: 0 } };
+        }
         if (request.url.pathname === '/api/v1/agents/PC-EMPTY') {
           return {
             body: {
@@ -137,5 +158,107 @@ describe('AgentDetailPage', () => {
     expect(screen.getByText('رویدادی برای این Agent ثبت نشده است')).toBeInTheDocument();
     // title falls back to the host id
     expect(screen.getByRole('heading', { name: 'PC-EMPTY' })).toBeInTheDocument();
+  });
+
+  it('lists remote actions for the host and confirms a sensitive action with a fresh token', async () => {
+    const user = userEvent.setup();
+    seedAuth();
+    const updated: ActionItem = {
+      ...sampleAction,
+      status: 'pending',
+      confirmed_by: 'admin',
+      confirmed_at: '2026-12-16T09:12:30Z',
+      confirmation_expires_at: null,
+    };
+    const fetchMock = mockFetch(
+      withMe((request) => {
+        if (request.url.pathname === '/api/v1/agents/PC-OFFICE-01') {
+          return { body: sampleAgentDetail };
+        }
+        if (request.method === 'GET' && request.url.pathname === '/api/v1/actions') {
+          return actionList([sampleAction]);
+        }
+        if (
+          request.method === 'POST' &&
+          request.url.pathname === `/api/v1/actions/${sampleAction.id}/confirmation-token`
+        ) {
+          return {
+            body: {
+              action: sampleAction,
+              confirmation_token: 'host-token-123456',
+              confirmation_expires_at: '2026-12-16T09:15:00Z',
+            },
+          };
+        }
+        if (
+          request.method === 'POST' &&
+          request.url.pathname === `/api/v1/actions/${sampleAction.id}/confirm`
+        ) {
+          return { body: updated };
+        }
+        return undefined;
+      }),
+    );
+    renderApp('/agents/PC-OFFICE-01');
+
+    const panel = await screen.findByRole('region', { name: 'اقدامات از راه دور Agent' });
+    const table = await within(panel).findByRole('table', { name: 'اقدامات Agent' });
+    expect(within(table).getByText('بستن پروسه')).toBeInTheDocument();
+    expect(within(table).getByText('در انتظار تأیید')).toBeInTheDocument();
+
+    await user.click(within(table).getByRole('button', { name: 'توکن جدید' }));
+    expect(await within(panel).findByTestId('host-confirmation-token')).toHaveTextContent(
+      'host-token-123456',
+    );
+    await user.type(within(panel).getByLabelText('توکن تأیید اقدام'), 'host-token-123456');
+    await user.click(within(panel).getByRole('button', { name: 'تأیید و ارسال' }));
+
+    expect(await within(table).findByText('در صف ارسال')).toBeInTheDocument();
+    const confirmCall = fetchMock.calls.find(
+      (call) => call.url.pathname === `/api/v1/actions/${sampleAction.id}/confirm`,
+    );
+    expect(confirmCall?.body).toEqual({ token: 'host-token-123456' });
+  });
+
+  it('creates an action for the current host from the detail panel', async () => {
+    const user = userEvent.setup();
+    seedAuth();
+    const fetchMock = mockFetch(
+      withMe((request) => {
+        if (request.url.pathname === '/api/v1/agents/PC-OFFICE-01') {
+          return { body: sampleAgentDetail };
+        }
+        if (request.method === 'GET' && request.url.pathname === '/api/v1/actions') {
+          return actionList([]);
+        }
+        if (request.method === 'POST' && request.url.pathname === '/api/v1/actions') {
+          return {
+            status: 201,
+            body: {
+              action: { ...sampleAction, kind: 'screen_capture', params: { format: 'png' } },
+              confirmation_token: null,
+              confirmation_expires_at: null,
+            },
+          };
+        }
+        return undefined;
+      }),
+    );
+    renderApp('/agents/PC-OFFICE-01');
+
+    const creator = await screen.findByRole('region', { name: 'ایجاد اقدام از راه دور' });
+    await user.selectOptions(within(creator).getByLabelText('نوع اقدام'), 'screen_capture');
+    await user.selectOptions(within(creator).getByLabelText('قالب تصویر'), 'png');
+    await user.click(within(creator).getByRole('button', { name: 'ثبت اقدام' }));
+
+    expect(await screen.findByText('اقدام در صف ارسال به Agent قرار گرفت')).toBeInTheDocument();
+    const createCall = fetchMock.calls.find(
+      (call) => call.method === 'POST' && call.url.pathname === '/api/v1/actions',
+    );
+    expect(createCall?.body).toEqual({
+      host_id: 'PC-OFFICE-01',
+      kind: 'screen_capture',
+      params: { format: 'png', monitor: 0 },
+    });
   });
 });

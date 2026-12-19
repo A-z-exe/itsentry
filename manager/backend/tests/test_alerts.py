@@ -74,6 +74,20 @@ def test_ack_alert_is_idempotent(client: TestClient, agent_headers, admin_header
     assert acked_only["total"] == 1
 
 
+def test_ack_requires_admin(client: TestClient, agent_headers, admin_headers, analyst_headers):
+    _seed_alerts(client, agent_headers)
+    alert = client.get("/api/v1/alerts", headers=admin_headers).json()["items"][0]
+
+    denied = client.post(f"/api/v1/alerts/{alert['id']}/ack", headers=analyst_headers)
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == "این عملیات فقط برای مدیران مجاز است"
+    unchanged = client.get("/api/v1/alerts", headers=admin_headers).json()["items"]
+    assert all(item["acknowledged"] is False for item in unchanged)
+
+    # analysts can still list alerts
+    assert client.get("/api/v1/alerts", headers=analyst_headers).status_code == 200
+
+
 def test_ack_unknown_alert_404_and_auth_required(client: TestClient, admin_headers):
     assert client.post("/api/v1/alerts/ALT-NOPE/ack", headers=admin_headers).status_code == 404
     assert client.post("/api/v1/alerts/ALT-NOPE/ack").status_code == 401

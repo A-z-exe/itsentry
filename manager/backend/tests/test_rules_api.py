@@ -27,6 +27,52 @@ def custom_rule_payload(**overrides) -> dict:
     return payload
 
 
+def test_rule_mutations_require_admin(
+    client: TestClient,
+    admin_headers: dict[str, str],
+    analyst_headers: dict[str, str],
+):
+    denied = client.post(RULES, json=custom_rule_payload(), headers=analyst_headers)
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == "این عملیات فقط برای مدیران مجاز است"
+    assert client.post(RULES, json=custom_rule_payload(), headers=admin_headers).status_code == 201
+
+    # analysts keep read access
+    assert client.get(RULES, headers=analyst_headers).status_code == 200
+    assert client.get(f"{RULES}/custom-test-rule", headers=analyst_headers).status_code == 200
+    assert client.get(f"{RULES}/export", headers=analyst_headers).status_code == 200
+
+    # every other mutation is admin-only too
+    assert (
+        client.put(
+            f"{RULES}/custom-test-rule",
+            json=custom_rule_payload(priority=9),
+            headers=analyst_headers,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.patch(
+            f"{RULES}/custom-test-rule", json={"enabled": False}, headers=analyst_headers
+        ).status_code
+        == 403
+    )
+    assert client.delete(f"{RULES}/custom-test-rule", headers=analyst_headers).status_code == 403
+    assert (
+        client.post(
+            f"{RULES}/import",
+            json={"content": json.dumps({"rules": [custom_rule_payload(id="other-rule")]})},
+            headers=analyst_headers,
+        ).status_code
+        == 403
+    )
+    assert client.post(f"{RULES}/reset", headers=analyst_headers).status_code == 403
+
+    # the denied attempts did not change anything or write audit rows
+    rule = client.get(f"{RULES}/custom-test-rule", headers=admin_headers).json()
+    assert rule["priority"] == 5 and rule["enabled"] is True
+
+
 def test_rules_require_user_auth(client: TestClient, agent_headers: dict[str, str]):
     assert client.get(RULES).status_code == 401
     assert client.post(RULES, json=custom_rule_payload(), headers=agent_headers).status_code == 401

@@ -2,8 +2,8 @@
 
 **EDR + SIEM + Honeypot** برای شبکه‌های سازمانی کوچک و متوسط (زیر ~۵۰ سیستم).
 
-- **Agent** (`agent/sentinel_agent`): پایش شبکه و پروسه‌ها، File Integrity Monitor (watchdog + sha256)، Honeypot داخلی (22/23/445/3389) و تشخیص Port Scan (فازهای بعد: Remote Control، فاز ۴)
-- **Manager** (`manager/backend` + `manager/frontend`): FastAPI + PostgreSQL + Redis + داشبورد React (فارسی/RTL) + موتور هشدار تلگرام + دستیار AI و تشخیص ناهنجاری ترافیک (فاز ۳)
+- **Agent** (`agent/sentinel_agent`): پایش شبکه و پروسه‌ها، File Integrity Monitor (watchdog + sha256)، Honeypot داخلی (22/23/445/3389)، تشخیص Port Scan و اجرای امن اقدامات پاسخ (بستن پروسه، قرنطینه/بازیابی فایل، جداسازی/بازیابی شبکه ویندوز، اسکرین‌شات با تأیید دو مرحله‌ای)
+- **Manager** (`manager/backend` + `manager/frontend`): FastAPI + PostgreSQL + Redis + داشبورد React (فارسی/RTL) + موتور هشدار تلگرام + دستیار AI و تشخیص ناهنجاری ترافیک + پاسخ به حادثه (اقدامات راه دور، پلی‌بوک YAML، WebSocket و Audit log)
 - **میراث itsentry**: سرور MQTT، Agentهای C#/Python و Honeypot قبلی در `server/`، `agent-win/`، `agent-posix/`، `honeypot/` حفظ شده‌اند (پروفایل `legacy` در داکر).
 
 > مخزن GitHub: <https://github.com/A-z-exe/itsentry> · شاخه اصلی: `main`
@@ -16,7 +16,7 @@
 | ۱ | MVP (Agent پایه + REST API + JWT + Dashboard + Telegram) | ✅ کامل | `v0.1.0-mvp` |
 | ۲ | Detection (Rule Engine + FIM + Honeypot) | ✅ کامل | `v0.2.0-detection` |
 | ۳ | AI (Assistant + Anomaly Detection) | ✅ کامل | `v0.3.0-ai` |
-| ۴ | Response (Remote Control + Playbook + Audit) | ⬜ | `v0.4.0-response` |
+| ۴ | Response (Remote Control + Playbook + Audit) | ✅ کامل | `v0.4.0-response` |
 | ۵ | Advanced (Threat Intel + YARA + SOAR + Compliance) | ⬜ | `v1.0.0` |
 
 جزئیات: [`PROGRESS.md`](PROGRESS.md) · چک‌لیست تست: [`TEST_CHECKLIST.html`](TEST_CHECKLIST.html) · تغییرات: [`CHANGELOG.md`](CHANGELOG.md) · مستندات: [`docs/`](docs/)
@@ -31,14 +31,17 @@
 │    │        └──► Telegram Bot (dry-run قابل تست)                     │
 │    │ AI: LLM (OpenAI/Ollama) → خلاصه حادثه · گزارش روزانه · Chat     │
 │    │ Anomaly Detection (Z-score / Isolation Forest پیاده‌سازی خالص)   │
+│    │ Response: Actions (تأیید دو مرحله‌ای) · Playbook YAML (SOAR)    │
+│    │           · WebSocket real-time · Audit log                     │
 │  React + Vite + Tailwind Dashboard (RTL فارسی)                       │
-└───────────────────────────▲──────────────────────────────────────────┘
-                            │ HTTPS/JSON (REST) [mTLS اختیاری]
-┌───────────────────────────┴──────────────────────────────────────────┐
+└───────────────────────────▲──────────────────────▲───────────────────┘
+                            │ REST/JSON (HTTPS)    │ WS /api/v1/ws/agents/{host_id}
+                            │ [mTLS اختیاری]       │
+┌───────────────────────────┴──────────────────────┴───────────────────┐
 │  agent/sentinel_agent (Python): heartbeat · network_monitor ·        │
 │  process_monitor · file_integrity (FIM) · honeypot · port_scan ·     │
-│  sender دسته‌ای با retry/backoff (REST + Agent JWT)                   │
-│  [فاز ۴+] remote_control · screen_view · access_logger               │
+│  actions (اقدامات پاسخ با گیت‌های ایمنی) · sender دسته‌ای با retry    │
+│  (REST + Agent JWT؛ دریافت اقدامات با polling و اعلام نتیجه)        │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -49,18 +52,18 @@
 ```
 sentinel (itsentry)/
 ├── agent/                 # Agent جدید Sentinel (Python، REST/JWT)
-│   ├── sentinel_agent/    # main.py، config.py، modules/ (network/process/file_integrity/honeypot/port_scan)، utils/ (api_client، logging)
+│   ├── sentinel_agent/    # main.py، config.py، modules/ (network/process/file_integrity/honeypot/port_scan/actions)، utils/ (api_client، logging)
 │   ├── config.example.yaml
 │   ├── Dockerfile
 │   └── tests/
 ├── manager/
-│   ├── backend/           # FastAPI، SQLAlchemy، Alembic (alembic/versions)، engines/ (rule_engine + anomaly)، services/ (telegram، llm، ai، anomaly)، tests/
-│   ├── frontend/          # React + Vite + TypeScript + Tailwind (صفحات Dashboard، Agents، Events، Alerts، Rules، دستیار AI)
+│   ├── backend/           # FastAPI، SQLAlchemy، Alembic (alembic/versions تا 0004_response)، engines/ (rule_engine + anomaly + action/playbook models)، services/ (telegram، llm، ai، anomaly، action، playbook، audit، ws_hub)، tests/
+│   ├── frontend/          # React + Vite + TypeScript + Tailwind (Dashboard، Agents، Events، Alerts، Rules، دستیار AI، پاسخ، پلی‌بوک‌ها، ممیزی)
 │   └── docker-compose.yml # استک مستقل Manager: postgres، redis، backend، frontend
 ├── server/                # (legacy) سرور MQTT itsentry
 ├── agent-win/ agent-posix/ honeypot/ schema/   # (legacy) حفظ‌شده
 ├── docs/                  # ARCHITECTURE.md، API.md، SECURITY.md
-├── scripts/               # backup.sh، backup.ps1، deploy.sh، e2e_mvp.py، e2e_detection.py، e2e_ai.py
+├── scripts/               # backup.sh، backup.ps1، deploy.sh، e2e_mvp.py، e2e_detection.py، e2e_ai.py، e2e_response.py
 ├── .github/workflows/     # CI (backend، agent، frontend)
 ├── PROGRESS.md · TEST_CHECKLIST.html · CHANGELOG.md · README.md
 ├── .env.example           # همه متغیرهای محیطی (بدون secret واقعی)
@@ -115,6 +118,18 @@ scripts/deploy.sh          # postgres + redis + backend + frontend
 - **امنیت AI**: محتوای غیرقابل‌اعتماد داخل `<untrusted_events>` و حذف جداکننده‌ها؛ کلید فقط در محیط و بدون افشا در status/خطاها؛ Chat فقط برای JWT کاربر و با محدودیت طول؛ جزئیات در [`docs/SECURITY.md`](docs/SECURITY.md).
 - **ابزار E2E**: `scripts/e2e_ai.py` با یک سرور جعلی سازگار با OpenAI (بدون اینترنت/کلید واقعی) مسیر status → ingest 25 نمونه ترافیک → اسکن ناهنجاری (و idempotency) → هشدار `TRAFFIC_ANOMALY` → خلاصه حادثه/کش/force → گزارش روزانه → chat با زمینه و history را تست می‌کند.
 
+## قابلیت‌های فاز ۴ (Response)
+
+- **اقدامات پاسخ از راه دور (`/api/v1/actions`)**: شش نوع اقدام — `kill_process` (`pid≥4` با `psutil`)، `network_isolate`/`network_restore` (Windows Firewall با انقضای خودکار `isolation_max_sec`)، `quarantine_file`/`restore_file` (انتقال به `quarantine_dir` با متادیتای SHA-256 و بازیابی با تطبیق هش و بدون بازنویسی فایل موجود) و `screen_capture` (Pillow، خروجی PNG/JPEG base64 با محدودیت ابعاد/حجم). ماشین وضعیت: `pending_confirmation → pending → delivered → completed|failed` و `expired`/`cancelled`.
+- **تأیید دو مرحله‌ای**: انواع حساس (`kill_process`, `network_isolate`, `quarantine_file`, `screen_capture`) نیازمند تأیید ادمین با توکن یک‌بارمصرف هستند؛ توکن فقط یک بار برگردانده می‌شود و تنها هش SHA-256 آن ذخیره می‌شود. `POST /api/v1/actions/{id}/confirm {token}`، صدور مجدد توکن با `POST /{id}/confirmation-token` (توکن قبلی باطل می‌شود)، لغو با `POST /{id}/cancel`، TTL تأیید/تحویل با `SENTINEL_ACTION_CONFIRMATION_TTL_SEC` و `SENTINEL_ACTION_DELIVERY_TTL_SEC`. وضعیت/نتیجه هر اقدام در جدول `agent_actions` (مهاجرت `0004_response`).
+- **گیت‌های ایمنی Agent**: `remote_actions_enabled` (پیش‌فرض `false`)، `dry_run_actions` برای شبیه‌سازی، `allow_network_isolation` برای جداسازی واقعی شبکه، محافظت PID خود Agent و PIDهای سیستمی، و `close()` برای پاک‌سازی قوانین جداسازی. Agent اقدامات را با polling (`GET /api/v1/agents/{host_id}/actions/pending`) دریافت و نتیجه را با `POST /api/v1/agents/{host_id}/actions/{action_id}/result` ثبت می‌کند؛ نتیجه یک رویداد `response.action_result` و رکورد Audit `action.result` می‌سازد.
+- **پلی‌بوک‌ها (SOAR سبک با YAML، `/api/v1/playbooks`)**: دو پلی‌بوک built-in غیرفعال (`auto-isolate-critical` و `quarantine-suspicious-process`) در `app/engines/default_playbooks.yaml`؛ CRUD، `import`/`export` (YAML/JSON با `yaml.safe_load`)، `reset` و اجرای دستی (`POST /{id}/run`). هنگام ایجاد هشدار، پلی‌بوک‌های فعالِ سازگار به ترتیب اولویت خودکار اجرا می‌شوند؛ پارامترها با `{{detail.pid}}` و مانند آن از زمینه هشدار رندر و مجدداً اعتبارسنجی می‌شوند. `auto_approve` اقدامات حساس را بدون تأیید دستی صف می‌کند (با `confirmed_by="playbook:auto_approve"`).
+- **WebSocket real-time**: `WS /api/v1/ws/agents/{host_id}` با توکن Agent (query یا هدر `Authorization`)؛ پیام‌های `connected`/`ping`/`pong`/`action`/`result`/`result_ack`/`error` و close codeهای `4401`/`4403`/`4404`. push اقدامات `pending` بلافاصله پس از ایجاد/تأیید/اجرای پلی‌بوک (snapshot بدون توکن تأیید).
+- **Audit log (`/api/v1/audit`)**: ثبت همه mutationهای مدیریتی/امنیتی با actor/role/action/resource/host/outcome/detail/ip شامل `action.*`، `playbook.*`، `rule.*` و `alert.ack`؛ فقط admin با فیلتر actor/action/resource_type/host_id/outcome/بازه زمانی و صفحه‌بندی. همه mutationها (اقدامات، پلی‌بوک‌ها، قوانین، تأیید هشدار) فقط برای `admin` مجازند و `analyst` دسترسی خواندن دارد.
+- **Dashboard**: صفحه «پاسخ» (`/response`) با فرم ایجاد اقدام (`ActionCreator`)، لیست/فیلتر اقدامات، تأیید دو مرحله‌ای، صدور مجدد توکن و لغو؛ پنل «اقدامات میزبان» در صفحه جزئیات Agent؛ صفحه «پلی‌بوک‌ها» (`/playbooks`) با CRUD، فعال/غیرفعال‌سازی، import/export/reset و اجرای دستی؛ صفحه «ممیزی» (`/audit`) با فیلتر و صفحه‌بندی. قابلیت‌های UI با ۱۵ فایل تست و ۸۹ تست Vitest پوشش داده شده‌اند.
+- **امنیت و ملاحظات حقوقی**: توکن‌های تأیید فقط هش‌شده، RBAC سمت سرور، Audit در همان تراکنش، گیت‌های Agent، سیاست Screen Capture و جداسازی شبکه در [`docs/SECURITY.md`](docs/SECURITY.md) مستند شده‌اند. پلی‌بوک‌های built-in عمداً خاموش‌اند و فعال‌سازی `auto_approve` باید پس از بازبینی و تست در حالت `dry_run` انجام شود.
+- **ابزار E2E**: `scripts/e2e_response.py` با سرور uvicorn واقعی، SQLite موقت و Agent/اجرای واقعی اقدامات، مسیر کامل را تست می‌کند: health و نسخه ۰.۴.۰ → kill process واقعی → قرنطینه/بازیابی فایل با بررسی بایت‌ها → خطای capability برای Screen Capture → گیت جداسازی شبکه → لغو/انقضا و تأیید دیرهنگام → پلی‌بوک خودکار روی پروسه مشکوک (رندر `{{detail.pid}}`) → import/export/reset پلی‌بوک → WebSocket و push/ack/ثبت نتیجه → RBAC (analyst فقط خواندن و `403` روی mutationها و Audit) → بررسی Audit و رویدادهای `response.action_result`. نتیجه: `E2E PASSED (Phase 4)`.
+
 ## اجرا در حالت توسعه (بدون Docker)
 
 ```bash
@@ -153,6 +168,8 @@ manager/backend/.venv/Scripts/python scripts/e2e_mvp.py     # لینوکس/مک:
 manager/backend/.venv/Scripts/python scripts/e2e_detection.py
 # E2E هوش مصنوعی (فاز ۳): LLM جعلی OpenAI → اسکن ناهنجاری → هشدار → خلاصه/کش → گزارش روزانه → Chat
 manager/backend/.venv/Scripts/python scripts/e2e_ai.py
+# E2E پاسخ به حادثه (فاز ۴): اقدامات واقعی kill/quarantine/restore → تأیید دو مرحله‌ای → پلی‌بوک خودکار → WebSocket → RBAC/Audit
+manager/backend/.venv/Scripts/python scripts/e2e_response.py
 ```
 
 - در CI (`.github/workflows/ci.yml`): برای هر سه بخش lint/format check، تست‌ها (با coverage) و build فرانت اجرا می‌شود.
@@ -163,7 +180,7 @@ manager/backend/.venv/Scripts/python scripts/e2e_ai.py
 1. **قبل از هر تغییر** بکاپ: `scripts/backup.sh` (یا `powershell -File scripts/backup.ps1`) → `backups/sentinel_backup_<timestamp>.zip`
 2. **هرگز secret در کد ننویس** — فقط `.env` (در `.gitignore`).
 3. هر تغییر: CHANGELOG + PROGRESS + TEST_CHECKLIST + تست + commit استاندارد (`feat(module): ...`).
-4. هر فاز یک tag: `v0.1.0-mvp`، `v0.2.0-detection`، `v0.3.0-ai`، ...
+4. هر فاز یک tag: `v0.1.0-mvp`، `v0.2.0-detection`، `v0.3.0-ai`، `v0.4.0-response`، ...
 
 ## اعلان‌های تلگرام
 
@@ -171,4 +188,4 @@ Alert Engine هشدارها را در جدول `alerts` ذخیره می‌کند
 
 ## ملاحظات حقوقی
 
-Agent به‌صورت سرویس پس‌زمینه و شفاف اجرا می‌شود (بدون مخفی‌کاری). ماژول‌های مشاهده صفحه/کنترل از راه دور (فاز ۴) فقط در پاسخ به رخداد، با ثبت در audit log و واترمارک فعال می‌شوند و باید در سیاست امنیتی و NDA کارکنان شفاف‌سازی شوند. جزئیات: [`docs/SECURITY.md`](docs/SECURITY.md).
+Agent به‌صورت سرویس پس‌زمینه و شفاف اجرا می‌شود (بدون مخفی‌کاری). ماژول‌های مشاهده صفحه/کنترل از راه دور (فاز ۴) فقط در پاسخ به رخداد، با **تأیید دو مرحله‌ای** ادمین و ثبت کامل در Audit log فعال می‌شوند (پلی‌بوک‌های `auto_approve` باید صراحتاً توسط ادمین فعال شوند). Screen Capture نیازمند نصب Pillow روی Agent است و پیاده‌سازی فعلی واترمارک خودکار ندارد؛ سیاست سازمانی باید واترمارک/نگهداری تصاویر را پوشش دهد. جداسازی شبکه فقط روی Agentهای ویندوزی با دسترسی Administrator و با انقضای خودکار انجام می‌شود. این قابلیت‌ها باید در سیاست امنیتی و NDA کارکنان شفاف‌سازی شوند. جزئیات: [`docs/SECURITY.md`](docs/SECURITY.md).

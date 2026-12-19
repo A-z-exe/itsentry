@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import (
     AgentPrincipal,
     ensure_host_allowed,
+    get_action_hub,
     get_agent_principal,
     get_alert_engine,
     get_current_user,
@@ -36,8 +37,11 @@ from app.schemas import (
     HeartbeatRequest,
     HeartbeatResponse,
 )
+from app.services.action_service import pending_actions_for_host
 from app.services.agent_service import agent_activity_counts, agent_to_dict
+from app.services.playbook_service import run_matching_playbooks
 from app.services.telegram import TelegramNotifier
+from app.services.ws_hub import ActionHub
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +93,9 @@ def heartbeat(
             agent.agent_version = body.agent_version
     agent.last_seen = now
     agent.is_online = True
+    pending = pending_actions_for_host(
+        db, host_id=body.host_id, settings=settings, mark_delivered=False
+    )
     db.commit()
     logger.info(
         "Agent heartbeat received",
@@ -98,6 +105,7 @@ def heartbeat(
         host_id=agent.id,
         server_time=now,
         next_heartbeat_sec=settings.heartbeat_timeout_sec // 4 or 30,
+        pending_actions=len(pending),
     )
 
 
@@ -108,6 +116,8 @@ async def ingest_events(
     db: Annotated[Session, Depends(get_db)],
     engine: Annotated[AlertEngine, Depends(get_alert_engine)],
     notifier: Annotated[TelegramNotifier, Depends(get_notifier)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    hub: Annotated[ActionHub, Depends(get_action_hub)],
 ) -> EventsIngestResponse:
     """Store a batch of events and run the alert engine over each one."""
     ensure_host_allowed(principal, body.host_id)
@@ -154,6 +164,7 @@ async def ingest_events(
         db.add(alert)
         db.flush()
         alert.notification_status = await notifier.send_alert(alert)
+        run_matching_playbooks(db, alert=alert, settings=settings, hub=hub)
         created.append(AlertBrief(id=alert.id, category=alert.category, severity=alert.severity))
 
     db.commit()

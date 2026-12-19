@@ -12,6 +12,9 @@ const NAV_ITEMS = [
   { to: '/events', label: 'رویدادها', end: false },
   { to: '/alerts', label: 'هشدارها', end: false },
   { to: '/rules', label: 'قوانین', end: false },
+  { to: '/response', label: 'پاسخ', end: false },
+  { to: '/playbooks', label: 'پلی‌بوک‌ها', end: false },
+  { to: '/audit', label: 'ممیزی', end: false },
   { to: '/assistant', label: 'دستیار هوش مصنوعی', end: false },
 ];
 

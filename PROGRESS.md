@@ -3,7 +3,7 @@
 > پلتفرم امنیت سازمانی یکپارچه (EDR + SIEM + Honeypot) — توسعه‌یافته روی مخزن `itsentry`
 > تاریخ شروع: 2026-12-16 · وضعیت هر آیتم پس از تست واقعی به‌روزرسانی می‌شود.
 
-## Overall: 60% ⏳ (35 / 58 آیتم)
+## Overall: 79% ✅ (46 / 58 آیتم)
 
 | فاز | عنوان | وضعیت | آیتم‌های تکمیل‌شده | تاریخ تکمیل |
 |---|---|---|---|---|
@@ -11,9 +11,9 @@
 | Phase 1 | MVP (Agent + API + Dashboard + Telegram) | ✅ کامل | 10 / 10 | 2026-12-16 |
 | Phase 2 | Detection (Rules + Honeypot + FIM) | ✅ کامل | 10 / 10 | 2026-12-17 |
 | Phase 3 | AI (Assistant + Anomaly) | ✅ کامل | 8 / 8 | 2026-12-17 |
-| Phase 4 | Response (Remote Control + Playbook) | ⬜ شروع‌نشده | 0 / 11 | — |
+| Phase 4 | Response (Remote Control + Playbook + Audit) | ✅ کامل | 11 / 11 | 2026-12-19 |
 | Phase 5 | Advanced (Threat Intel + YARA + SOAR + Compliance) | ⬜ شروع‌نشده | 0 / 12 | — |
-| **جمع** | | | **35 / 58** | |
+| **جمع** | | | **46 / 58** | |
 
 ---
 
@@ -86,19 +86,23 @@
 
 ---
 
-### Phase 4 — Response ⏳
+### Phase 4 — Response ✅
 
-- [ ] Remote Kill Process
-- [ ] Network Isolation
-- [ ] Screen Capture از راه دور
-- [ ] Quarantine خودکار
-- [ ] Playbook Engine (SOAR سبک)
-- [ ] WebSocket real-time دستورات
-- [ ] Audit Log مدیران
-- [ ] تأیید دو مرحله‌ای برای اقدامات حساس
-- [ ] تست Remote Actions
-- [ ] تست Playbook
-- [ ] مستندات امنیتی و ملاحظات حقوقی
+- [x] Remote Kill Process — مدل/سرویس اقدامات `AgentAction` (`app/models/response.py`, `app/services/action_service.py`) و مجری امن Agent (`agent/sentinel_agent/modules/actions.py`): `kill_process` با psutil، رد کردن PID خود Agent، حداقل PID ۴، بررسی اختیاری نام تصویر و ثبت `result/error` از طریق `POST /api/v1/agents/{host_id}/actions/{action_id}/result` — در E2E پردازه واقعی بسته شد و مرگ آن تأیید شد — 2026-12-19
+- [x] Network Isolation — اقدام `network_isolate` (نیازمند تأیید دو مرحله‌ای) و `network_restore`؛ در Agent قطع واقعی با قوانین Windows Firewall (`Sentinel-Isolate-Block` / `Sentinel-Isolate-Allow-Manager`) با تایمر انقضای `isolation_max_sec` (پیش‌فرض ۱۸۰۰ ثانیه) و گیت ایمنی `allow_network_isolation` (پیش‌فرض خاموش)؛ در حالت dry-run فقط شبیه‌سازی — در E2E مسیر گیت ایمنی و رد امن تأیید شد — 2026-12-19
+- [x] Screen Capture از راه دور — اقدام `screen_capture` با تأیید دو مرحله‌ای (پارامترهای `monitor`، `format` png/jpeg، `max_width`)؛ در Agent در صورت وجود Pillow اسکرین‌شات به‌صورت data URL/base64 با محدودیت ~۱٫۴MB برمی‌گرداند و در نبود Pillow خطای شفاف `screen capture unsupported: Pillow (PIL) is not available on this agent` می‌دهد (در E2E همین مسیر گیت قابلیت تأیید شد؛ Pillow در venvها نصب نبود) — 2026-12-19
+- [x] Quarantine خودکار — اقدامات `quarantine_file` (انتقال واقعی فایل به `quarantine_dir` با متادیتای JSON و SHA-256) و `restore_file` (بررسی هش، عدم بازنویسی فایل موجود، غیرحساس بدون توکن)؛ پلی‌بوک‌های پیش‌فرض `quarantine-suspicious-process` (kill_process + network_isolate) و `auto-isolate-critical` (network_isolate) با `auto_approve=true` که به‌صورت پیش‌فرض **غیرفعال** هستند — در E2E فایل واقعی قرنطینه و بایت‌به‌بایت بازیابی شد و پلی‌بوک فعال با هشدار critical به‌صورت خودکار اجرا شد — 2026-12-19
+- [x] Playbook Engine (SOAR سبک با YAML) — `app/engines/playbook_models.py` (اعتبارسنجی سخت‌گیرانه YAML/JSON، ۱ تا ۱۰ اقدام، تمپلیت `{{detail.pid}}`)، `default_playbooks.yaml`، جدول‌های `playbooks`/`playbook_runs` و مسیرهای `/api/v1/playbooks` (CRUD، export/import با overwrite، reset، اجرای دستی، تاریخچه اجرا)؛ اجرای خودکار هنگام ساخت هشدار با رعایت `auto_approve` (تأیید خودکار با `confirmed_by="playbook:auto_approve"` و `requested_by="system"`) — 2026-12-19
+- [x] WebSocket برای دستورات real-time — `app/services/ws_hub.py` (`ActionHub`) و `WS /api/v1/ws/agents/{host_id}?token=`: احراز هویت با Agent JWT مقید به همان `host_id` (توکن نامعتبر/کاربر → بستن `4401`/`4403` در handshake)، پیام‌های `connected`، `ping/pong`، `action` (push بلافاصله پس از صف/تأیید اقدام)، `result` → `result_ack` با ذخیره نتیجه، و خطای `error` برای پیام نامعتبر؛ Agent با polling (`GET /api/v1/agents/{host_id}/actions/pending`) نیز پشتیبانی می‌شود — 2026-12-19
+- [x] Audit Log برای تمام اقدامات مدیران — جدول `audit_logs` و `services/audit_service.py`؛ ثبت `action.create/confirm/cancel/confirmation_token/result`، `playbook.create/update/import/reset/delete/run`، `rule.create/update/delete/import/reset` با `actor`، `actor_role`، `outcome` (`success`/`failure`/`denied`)، `host_id`، `ip` و `detail`؛ مسیر `GET /api/v1/audit` فقط برای نقش `admin` با فیلترهای `actor/action/resource_type/host_id/outcome/since/until` و صفحه‌بندی — 2026-12-19
+- [x] تأیید دو مرحله‌ای برای اقدامات حساس — انواع حساس (`kill_process`، `network_isolate`، `screen_capture`، `quarantine_file`) در وضعیت `pending_confirmation` با توکن یک‌بارمصرف SHA-256، TTL قابل تنظیم (`SENTINEL_ACTION_CONFIRMATION_TTL_SEC`، پیش‌فرض ۳۰۰ ثانیه) و صدور مجدد توکن که توکن قبلی را باطل می‌کند؛ توکن در پاسخ ساخت/صدور مجدد برگردانده می‌شود و هرگز در push وب‌سوکت یا لاگ‌ها نمی‌آید؛ توکن اشتباه/کهنه → `400`، تأیید دوباره یا تأیید اقدام لغوشده → `409`؛ لغو فقط از وضعیت‌های در انتظار — 2026-12-19
+- [x] تست Remote Actions — `tests/test_action_models.py` (اعتبارسنجی پارامترها/تمپلیت‌ها)، `tests/test_action_service.py` (چرخه عمر، توکن یک‌بارمصرف/انقضا/صدور مجدد، idempotency نتیجه، هشدار/رویداد `response.action_result`) و `tests/test_actions_api.py` (ساخت/تأیید/لغو/صدور مجدد/نتایج Agent، ۴۰۰/۴۰۴/۴۰۹، WebSocket، RBAC)؛ سمت Agent: `agent/tests/test_actions.py` (kill/quarantine/restore/screen/network dry-run و گیت‌ها) + `tests/test_api_client.py` و `scripts/e2e_response.py` (اقدامات واقعی روی پردازه/فایل واقعی) — 2026-12-19
+- [x] تست Playbook — `tests/test_playbooks.py` (CRUD، import/export YAML/JSON، overwrite/duplicate/422، reset، اجرای دستی، اجرای خودکار از هشدار، رعایت `auto_approve`، وضعیت‌های run، تاریخچه) و بخش پلی‌بوک در `scripts/e2e_response.py` (پلی‌بوک پیش‌فرض فعال‌شده → اجرای خودکار با هشدار critical، رندر `pid`، اجرای دستی پلی‌بوک واردشده، reset) — 2026-12-19
+- [x] مستندات امنیتی و ملاحظات حقوقی — به‌روزرسانی `docs/API.md` (بخش کامل فاز ۴)، `docs/ARCHITECTURE.md` (جریان داده، مدل داده، مهاجرت `0004_response`)، `docs/SECURITY.md` (بخش ۱۰: توکن تأیید، RBAC مدیر/تحلیلگر، ممیزی، گیت‌های Agent، واترمارک/رضایت اسکرین‌شات و ملاحظات حقوقی)، `README.md`، `.env.example`، `docker-compose.yml` و `CHANGELOG.md` — 2026-12-19
+
+**فایل‌های مرتبط:** `manager/backend/app/{api/{actions,playbooks,audit}.py,services/{action_service,playbook_service,audit_service,ws_hub}.py,models/response.py,engines/{action_models,playbook_models}.py,engines/default_playbooks.yaml,core/config.py,main.py,api/deps.py,schemas.py}`, `manager/backend/alembic/versions/0004_response.py`, `manager/backend/tests/{test_action_models,test_action_service,test_actions_api,test_playbooks,test_audit_api}.py`, `agent/sentinel_agent/{modules/actions.py,config.py,main.py,utils/api_client.py}`, `agent/tests/{test_actions,test_api_client,test_config,test_main}.py`, `agent/config.example.yaml`, `manager/frontend/src/{types.ts,App.tsx,components/{Layout,ActionCreator,HostActionsPanel}.tsx,pages/{ResponsePage,PlaybooksPage,AuditPage,AgentDetailPage}.tsx,lib/{api,response}.ts}`, `manager/frontend/src/**/*.test.tsx`, `scripts/e2e_response.py`, `.env.example`, `docker-compose.yml`, `manager/docker-compose.yml`, `docs/*.md`, `README.md`
+
+> ⚠️ محدودیت محیط: Docker CLI روی این ماشین نصب نبود؛ `docker compose up` اجرا نشد و فایل‌های Compose فقط با پارسر YAML اعتبارسنجی شدند. Pillow در venvهای backend و agent نصب نبود؛ بنابراین `screen_capture` در E2E از مسیر گیت قابلیت (خطای شفاف `screen capture unsupported…`) تأیید شد و مسیر تولید تصویر واقعی در تست‌های واحد Agent پوشش داده شده است. `network_isolate` در E2E به‌عمد با گیت ایمنی `allow_network_isolation=false` مسدود و ثبت شد؛ قطع واقعی فایروال ویندوز نیازمند اجرای Agent با دسترسی Administrator و فعال‌کردن صریح این گیت است. مسیر کامل فاز ۴ با `scripts/e2e_response.py` روی سرور uvicorn واقعی، SQLite موقت، پردازه واقعی Agent و پردازه/فایل واقعی تست شد (خروجی: `E2E PASSED (Phase 4)`).
 
 ---
 
@@ -131,5 +135,7 @@
 | 2026-12-17 | `backups/sentinel_backup_20261217_013710.zip` | بکاپ بلافاصله قبل از commit و tag فاز ۲ Detection (`v0.2.0-detection`) |
 | 2026-12-17 | `backups/sentinel_backup_20261217_014226.zip` | بکاپ شروع فاز ۳ AI (قبل از تغییرات LLM / Assistant / Anomaly Detection) |
 | 2026-12-17 | `backups/sentinel_backup_20261217_200927.zip` | بکاپ بلافاصله قبل از commit و tag فاز ۳ AI (`v0.3.0-ai`) |
+| 2026-12-17 | `backups/sentinel_backup_20261217_202041.zip` | بکاپ شروع فاز ۴ Response (قبل از تغییرات Remote Control / Playbook / Audit) |
+| 2026-12-19 | `backups/sentinel_backup_20261219_182211.zip` | بکاپ بلافاصله قبل از commit و tag فاز ۴ Response (`v0.4.0-response`) |
 
 > فهرست کامل در `backups/backup_log.txt` (خارج از گیت).

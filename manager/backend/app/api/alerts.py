@@ -3,16 +3,17 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_admin
 from app.core.utils import normalize_utc, utcnow
 from app.db.session import get_db
 from app.models.alert import Alert
 from app.models.user import User
 from app.schemas import AlertAckResponse, AlertListResponse, AlertOut
+from app.services.audit_service import client_ip, record_audit
 
 router = APIRouter(prefix="/api/v1/alerts", tags=["alerts"])
 
@@ -66,7 +67,8 @@ def list_alerts(
 @router.post("/{alert_id}/ack", response_model=AlertAckResponse)
 def acknowledge_alert(
     alert_id: str,
-    user: Annotated[User, Depends(get_current_user)],
+    request: Request,
+    user: Annotated[User, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
 ) -> AlertAckResponse:
     """Acknowledge an alert (idempotent)."""
@@ -76,6 +78,17 @@ def acknowledge_alert(
     if not alert.acknowledged:
         alert.acknowledged = True
         alert.acknowledged_at = utcnow()
+        record_audit(
+            db,
+            action="alert.ack",
+            actor=user.username,
+            actor_role=user.role,
+            resource_type="alert",
+            resource_id=alert.id,
+            host_id=alert.host_id,
+            detail={"category": alert.category, "severity": alert.severity},
+            ip=client_ip(request),
+        )
         db.commit()
         db.refresh(alert)
     return AlertAckResponse(alert=AlertOut.model_validate(alert))

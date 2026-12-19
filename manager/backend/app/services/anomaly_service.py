@@ -127,6 +127,7 @@ async def scan_anomalies(
     settings: Settings | None = None,
     notifier: TelegramNotifier | None = None,
     now: datetime | None = None,
+    hub: Any = None,
 ) -> ScanSummary:
     """Scan stored ``network.sample`` events and persist new anomalies + alerts."""
     cfg = settings or get_settings()
@@ -185,6 +186,9 @@ async def scan_anomalies(
             alert.detail = {**alert.detail, "anomaly_id": anomaly.id}
             if notifier is not None:
                 alert.notification_status = await notifier.send_alert(alert)
+            from app.services.playbook_service import run_matching_playbooks
+
+            run_matching_playbooks(db, alert=alert, settings=cfg, now=detected_at, hub=hub)
             anomalies_created += 1
             alerts_created += 1
         db.flush()

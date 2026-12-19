@@ -293,3 +293,168 @@ export interface DailyReport {
   narrative: string;
   stats: DailyReportStats;
 }
+
+export type ActionKind =
+  | 'kill_process'
+  | 'network_isolate'
+  | 'network_restore'
+  | 'screen_capture'
+  | 'quarantine_file'
+  | 'restore_file';
+
+export type ActionStatus =
+  | 'pending_confirmation'
+  | 'pending'
+  | 'delivered'
+  | 'completed'
+  | 'failed'
+  | 'expired'
+  | 'cancelled';
+
+export interface ActionItem {
+  id: string;
+  host_id: string;
+  kind: ActionKind | string;
+  params: Record<string, unknown>;
+  status: ActionStatus | string;
+  source: string;
+  alert_id: string | null;
+  playbook_id: string | null;
+  playbook_run_id: number | null;
+  requested_by: string;
+  requested_role: string;
+  confirmed_by: string | null;
+  confirmed_at: string | null;
+  created_at: string;
+  delivered_at: string | null;
+  completed_at: string | null;
+  expires_at: string | null;
+  confirmation_expires_at: string | null;
+  result: Record<string, unknown> | null;
+  error: string | null;
+}
+
+export interface ActionListResponse {
+  items: ActionItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface ActionCreateRequest {
+  host_id: string;
+  kind: ActionKind;
+  params?: Record<string, unknown>;
+  alert_id?: string | null;
+}
+
+export interface ActionCreateResponse {
+  action: ActionItem;
+  confirmation_token: string | null;
+  confirmation_expires_at: string | null;
+}
+
+export interface ActionConfirmationResponse {
+  action: ActionItem;
+  confirmation_token: string;
+  confirmation_expires_at: string;
+}
+
+export interface PlaybookTrigger {
+  categories: string[];
+  severities: string[];
+}
+
+export interface PlaybookActionSpec {
+  kind: string;
+  params: Record<string, unknown>;
+}
+
+export interface PlaybookItem {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  priority: number;
+  auto_approve: boolean;
+  is_builtin: boolean;
+  trigger: PlaybookTrigger;
+  actions: PlaybookActionSpec[];
+  definition: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PlaybookListResponse {
+  items: PlaybookItem[];
+  total: number;
+}
+
+export interface PlaybookPatch {
+  enabled?: boolean;
+  priority?: number;
+  auto_approve?: boolean;
+}
+
+export interface PlaybookImportResponse {
+  imported: number;
+  ids: string[];
+}
+
+export interface PlaybookExportResponse {
+  format: string;
+  content: string;
+  count: number;
+}
+
+export interface PlaybookResetResponse {
+  restored: number;
+}
+
+export interface PlaybookRun {
+  id: number;
+  playbook_id: string | null;
+  playbook_name: string;
+  alert_id: string | null;
+  host_id: string;
+  status: string;
+  trigger: string;
+  steps: Array<Record<string, unknown>>;
+  actions_created: number;
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface PlaybookRunListResponse {
+  items: PlaybookRun[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface PlaybookRunResponse {
+  run: PlaybookRun;
+  actions: ActionItem[];
+}
+
+export interface AuditLogItem {
+  id: number;
+  ts: string;
+  actor: string;
+  actor_role: string;
+  action: string;
+  resource_type: string;
+  resource_id: string | null;
+  host_id: string | null;
+  outcome: string;
+  detail: Record<string, unknown>;
+  ip: string | null;
+}
+
+export interface AuditListResponse {
+  items: AuditLogItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}

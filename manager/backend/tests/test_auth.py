@@ -17,7 +17,7 @@ def test_health_is_public_and_reports_dependencies(client: TestClient):
     assert body["status"] == "ok"
     assert body["database"] == "ok"
     assert body["telegram"] == "disabled"
-    assert body["version"] == "0.3.0"
+    assert body["version"] == "0.4.0"
 
 
 def test_login_returns_jwt_and_user(client: TestClient):

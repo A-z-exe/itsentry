@@ -27,6 +27,7 @@ import psutil
 from sentinel_agent import __version__
 from sentinel_agent.config import AgentConfig, load_config
 from sentinel_agent.modules import (
+    actions,
     file_integrity,
     honeypot,
     network_monitor,
@@ -95,6 +96,7 @@ class AgentApp:
         fim_collector: Any = None,
         honeypot_server: Any = None,
         connection_provider: Any = None,
+        action_executor: Any = None,
     ) -> None:
         self.config = config
         self._owns_client = client is None
@@ -104,6 +106,7 @@ class AgentApp:
         self._fim_collector = fim_collector
         self._honeypot_server = honeypot_server
         self._connection_provider = connection_provider
+        self._action_executor = action_executor or actions.ActionExecutor(config)
 
         self.stop_event = threading.Event()
         self._ready = threading.Event()  # set once a heartbeat succeeded
@@ -111,6 +114,7 @@ class AgentApp:
         self._events_lock = threading.Lock()
         self._wake_sender = threading.Event()
         self._wake_heartbeat = threading.Event()
+        self._wake_actions = threading.Event()
         self._threads: list[threading.Thread] = []
 
     # ------------------------------------------------------------------ queue
@@ -162,6 +166,8 @@ class AgentApp:
                         },
                     )
                 self._ready.set()
+                if response.get("pending_actions"):
+                    self._wake_actions.set()
                 wait_for = interval
             except ApiError as exc:
                 logger.warning(
@@ -205,6 +211,81 @@ class AgentApp:
 
     def _port_scan_loop(self) -> None:
         port_scan.run(self.config, self.emit, self.stop_event, provider=self._connection_provider)
+
+    def _handle_action(self, action: dict[str, Any]) -> None:
+        """Execute one remote action and report its terminal result to the Manager."""
+        action_id = action.get("id")
+        if not isinstance(action_id, str) or not action_id:
+            logger.warning("Ignoring remote action without an id")
+            return
+        outcome = self._action_executor.execute(action)
+        logger.info(
+            "Remote action executed",
+            extra={
+                "extra_fields": {
+                    "action_id": action_id,
+                    "kind": action.get("kind"),
+                    "status": outcome.get("status"),
+                }
+            },
+        )
+        try:
+            self.client.report_action_result(
+                action_id,
+                status=str(outcome.get("status") or "failed"),
+                result=outcome.get("result") or {},
+                error=outcome.get("error"),
+            )
+        except ApiError as exc:
+            logger.warning(
+                "Could not report remote action result",
+                extra={
+                    "extra_fields": {
+                        "action_id": action_id,
+                        "status_code": exc.status_code,
+                        "error": str(exc),
+                    }
+                },
+            )
+
+    def _poll_actions_once(self) -> int:
+        """Fetch and execute pending remote actions; return how many were handled."""
+        pending = self.client.get_pending_actions()
+        for action in pending:
+            if self.stop_event.is_set():
+                break
+            self._handle_action(action)
+        return len(pending)
+
+    def _actions_loop(self) -> None:
+        interval = max(0.05, float(self.config.command_poll_interval_sec))
+        while not self.stop_event.is_set():
+            if not self.config.remote_actions_enabled:
+                # Keep the thread alive but idle so start/stop stay uniform.
+                self.stop_event.wait(timeout=interval)
+                continue
+            try:
+                handled = self._poll_actions_once()
+                wait_for = 0.0 if handled else interval
+            except ApiError as exc:
+                logger.warning(
+                    "Remote action poll failed",
+                    extra={
+                        "extra_fields": {
+                            "status_code": exc.status_code,
+                            "error": str(exc),
+                        }
+                    },
+                )
+                wait_for = min(interval, 5.0)
+            except Exception:
+                logger.exception("Unexpected remote action poll error")
+                wait_for = min(interval, 5.0)
+            if wait_for > 0:
+                self._wake_actions.wait(timeout=wait_for)
+                self._wake_actions.clear()
+            else:
+                self.stop_event.wait(timeout=0.01)
 
     def _send_batch(self, batch: list[dict[str, Any]]) -> bool:
         """Deliver one batch; return True when it is done or permanently rejected."""
@@ -294,6 +375,7 @@ class AgentApp:
             threading.Thread(target=self._fim_loop, name="fim", daemon=True),
             threading.Thread(target=self._honeypot_loop, name="honeypot", daemon=True),
             threading.Thread(target=self._port_scan_loop, name="port-scan", daemon=True),
+            threading.Thread(target=self._actions_loop, name="actions", daemon=True),
         ]
         for thread in self._threads:
             thread.start()
@@ -303,6 +385,7 @@ class AgentApp:
         self.stop_event.set()
         self._wake_sender.set()
         self._wake_heartbeat.set()
+        self._wake_actions.set()
 
     def _flush_remaining(self) -> None:
         """Best-effort delivery of queued events during shutdown."""
@@ -341,6 +424,9 @@ class AgentApp:
                 if thread is not current:
                     thread.join(timeout=JOIN_TIMEOUT_SEC)
             self._threads = []
+            close_actions = getattr(self._action_executor, "close", None)
+            if callable(close_actions):
+                close_actions()
             self._flush_remaining()
             if self._owns_client:
                 self.client.close()

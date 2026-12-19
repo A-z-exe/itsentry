@@ -5,10 +5,14 @@ import { App } from '../App';
 import { AuthProvider } from '../context/AuthContext';
 import { TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../lib/api';
 import type {
+  ActionItem,
   Agent,
   AgentDetail,
   AlertItem,
+  AuditLogItem,
   EventItem,
+  PlaybookItem,
+  PlaybookRun,
   RuleItem,
   StatsOverview,
   User,
@@ -208,4 +212,84 @@ export const sampleStats: StatsOverview = {
     { ts: '2026-12-16T08:00:00Z', events: 10, alerts: 1 },
     { ts: '2026-12-16T09:00:00Z', events: 25, alerts: 3 },
   ],
+};
+
+export const sampleAction: ActionItem = {
+  id: 'act_0123456789abcdef',
+  host_id: 'PC-OFFICE-01',
+  kind: 'kill_process',
+  params: { pid: 4242 },
+  status: 'pending_confirmation',
+  source: 'manual',
+  alert_id: null,
+  playbook_id: null,
+  playbook_run_id: null,
+  requested_by: 'admin',
+  requested_role: 'admin',
+  confirmed_by: null,
+  confirmed_at: null,
+  created_at: '2026-12-16T09:10:00Z',
+  delivered_at: null,
+  completed_at: null,
+  expires_at: '2026-12-16T09:20:00Z',
+  confirmation_expires_at: '2026-12-16T09:15:00Z',
+  result: null,
+  error: null,
+};
+
+export const sampleCompletedAction: ActionItem = {
+  ...sampleAction,
+  id: 'act_fedcba9876543210',
+  kind: 'network_isolate',
+  params: { allow_manager: true },
+  status: 'completed',
+  confirmed_by: 'admin',
+  confirmed_at: '2026-12-16T09:12:00Z',
+  delivered_at: '2026-12-16T09:12:05Z',
+  completed_at: '2026-12-16T09:12:08Z',
+  result: { isolated: true, rules: ['Sentinel-Isolate-Block'] },
+};
+
+export const samplePlaybook: PlaybookItem = {
+  id: 'auto-isolate-critical',
+  name: 'ایزوله خودکار هشدارهای بحرانی',
+  description: 'با فعال‌سازی، Agentهای دارای هشدار بحرانی به‌صورت خودکار ایزوله می‌شوند.',
+  enabled: false,
+  priority: 100,
+  auto_approve: true,
+  is_builtin: true,
+  trigger: { categories: ['SUSPICIOUS_PROC'], severities: ['critical'] },
+  actions: [{ kind: 'network_isolate', params: { allow_manager: true } }],
+  definition: {},
+  created_at: '2026-12-16T08:00:00Z',
+  updated_at: '2026-12-16T08:00:00Z',
+};
+
+export const samplePlaybookRun: PlaybookRun = {
+  id: 7,
+  playbook_id: 'auto-isolate-critical',
+  playbook_name: 'ایزوله خودکار هشدارهای بحرانی',
+  alert_id: null,
+  host_id: 'PC-OFFICE-01',
+  status: 'completed',
+  trigger: 'manual',
+  steps: [{ step: 1, kind: 'network_isolate', status: 'created' }],
+  actions_created: 1,
+  error: null,
+  started_at: '2026-12-16T09:30:00Z',
+  finished_at: '2026-12-16T09:30:01Z',
+};
+
+export const sampleAuditLog: AuditLogItem = {
+  id: 11,
+  ts: '2026-12-16T09:10:00Z',
+  actor: 'admin',
+  actor_role: 'admin',
+  action: 'action.create',
+  resource_type: 'agent_action',
+  resource_id: 'act_0123456789abcdef',
+  host_id: 'PC-OFFICE-01',
+  outcome: 'success',
+  detail: { kind: 'kill_process' },
+  ip: '127.0.0.1',
 };

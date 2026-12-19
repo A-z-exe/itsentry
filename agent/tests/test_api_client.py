@@ -297,3 +297,76 @@ def test_close_does_not_close_injected_client() -> None:
     assert client._client is None
     assert not http.is_closed
     http.close()
+
+
+def test_get_pending_actions_uses_host_scoped_get() -> None:
+    seen: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/token"):
+            return json_response({"access_token": "tok", "expires_in": 3600})
+        seen.append((request.method, request.url.path))
+        return json_response(
+            {
+                "host_id": "PC-1",
+                "actions": [{"id": "act_1", "kind": "kill_process", "params": {"pid": 5}}],
+            }
+        )
+
+    client = make_client(handler)
+    actions = client.get_pending_actions()
+    assert [item["id"] for item in actions] == ["act_1"]
+    assert seen == [("GET", "/api/v1/agents/PC-1/actions/pending")]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"actions": "nope"}, {"actions": ["x"]}, {"actions": [{"id": 1}]}, {}],
+)
+def test_get_pending_actions_rejects_malformed_responses(body: dict[str, Any]) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/token"):
+            return json_response({"access_token": "tok", "expires_in": 3600})
+        return json_response(body)
+
+    client = make_client(handler)
+    with pytest.raises(ApiError, match="Malformed pending actions"):
+        client.get_pending_actions()
+
+
+def test_report_action_result_posts_body_and_truncates_error() -> None:
+    captured: list[tuple[str, str, dict[str, Any]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/token"):
+            return json_response({"access_token": "tok", "expires_in": 3600})
+        captured.append((request.method, request.url.path, json.loads(request.content or b"{}")))
+        return json_response({"id": "act_1", "status": "completed"})
+
+    client = make_client(handler)
+    client.report_action_result(
+        "act_1",
+        status="failed",
+        result={"pid": 5},
+        error="x" * 3000,
+    )
+    assert captured[0][0] == "POST"
+    assert captured[0][1] == "/api/v1/agents/PC-1/actions/act_1/result"
+    body = captured[0][2]
+    assert body["status"] == "failed"
+    assert body["result"] == {"pid": 5}
+    assert len(body["error"]) == 2000
+
+    client.report_action_result("act_2", status="completed")
+    assert captured[1][2] == {"status": "completed", "result": {}}
+
+
+@pytest.mark.parametrize(
+    ("action_id", "status"),
+    [("", "completed"), ("act_1", "delivered"), ("act_1", "pending")],
+)
+def test_report_action_result_validates_arguments(action_id: str, status: str) -> None:
+    client = ApiClient(make_config())
+    with pytest.raises(ValueError):
+        client.report_action_result(action_id, status=status)
+    assert client._client is None

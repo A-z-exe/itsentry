@@ -14,6 +14,7 @@ from app.engines.alert_engine import AlertEngine
 from app.models.user import User
 from app.services.llm import LLMClient
 from app.services.telegram import TelegramNotifier
+from app.services.ws_hub import ActionHub
 
 _UNAUTHORIZED_HEADERS = {"WWW-Authenticate": "Bearer"}
 
@@ -114,3 +115,18 @@ def get_notifier(request: Request) -> TelegramNotifier:
 def get_llm(request: Request) -> LLMClient:
     """Return the app-scoped LLM client instance."""
     return request.app.state.llm
+
+
+def get_action_hub(request: Request) -> ActionHub:
+    """Return the app-scoped WebSocket action hub."""
+    return request.app.state.action_hub
+
+
+def require_admin(user: Annotated[User, Depends(get_current_user)]) -> User:
+    """Restrict an endpoint to administrators (least privilege)."""
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="این عملیات فقط برای مدیران مجاز است",
+        )
+    return user

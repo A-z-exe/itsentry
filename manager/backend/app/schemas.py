@@ -71,6 +71,7 @@ class HeartbeatResponse(BaseModel):
     host_id: str
     server_time: datetime
     next_heartbeat_sec: int
+    pending_actions: int = 0
 
 
 class AgentOut(BaseModel):
@@ -361,3 +362,208 @@ class DailyReportOut(BaseModel):
     model: str
     narrative: str
     stats: dict[str, Any]
+
+
+# --------------------------------------------------------------------------- response actions
+ActionKindLiteral = Literal[
+    "kill_process",
+    "network_isolate",
+    "network_restore",
+    "screen_capture",
+    "quarantine_file",
+    "restore_file",
+]
+
+
+class ActionCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    host_id: HostId
+    kind: ActionKindLiteral
+    params: dict[str, Any] = Field(default_factory=dict)
+    alert_id: str | None = Field(default=None, max_length=32)
+
+
+class ActionConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: str = Field(min_length=8, max_length=256)
+
+
+class ActionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    host_id: str
+    kind: str
+    params: dict[str, Any]
+    status: str
+    source: str
+    alert_id: str | None = None
+    playbook_id: str | None = None
+    playbook_run_id: int | None = None
+    requested_by: str
+    requested_role: str
+    confirmed_by: str | None = None
+    confirmed_at: datetime | None = None
+    created_at: datetime
+    delivered_at: datetime | None = None
+    completed_at: datetime | None = None
+    expires_at: datetime | None = None
+    confirmation_expires_at: datetime | None = None
+    result: dict[str, Any] | None = None
+    error: str | None = None
+
+
+class ActionCreateResponse(BaseModel):
+    action: ActionOut
+    confirmation_token: str | None = None
+    confirmation_expires_at: datetime | None = None
+
+
+class ActionConfirmationResponse(BaseModel):
+    action: ActionOut
+    confirmation_token: str
+    confirmation_expires_at: datetime
+
+
+class ActionListResponse(BaseModel):
+    items: list[ActionOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class AgentActionOut(BaseModel):
+    id: str
+    kind: str
+    params: dict[str, Any]
+    alert_id: str | None = None
+    playbook_id: str | None = None
+    created_at: datetime | None = None
+    expires_at: datetime | None = None
+
+
+class PendingActionsResponse(BaseModel):
+    host_id: str
+    actions: list[AgentActionOut]
+
+
+class AgentActionResultRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["completed", "failed"]
+    result: dict[str, Any] = Field(default_factory=dict)
+    error: str | None = Field(default=None, max_length=2000)
+
+
+# --------------------------------------------------------------------------- playbooks
+class PlaybookOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    enabled: bool
+    priority: int
+    auto_approve: bool
+    is_builtin: bool
+    trigger: dict[str, Any]
+    actions: list[dict[str, Any]]
+    definition: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class PlaybookListResponse(BaseModel):
+    items: list[PlaybookOut]
+    total: int
+
+
+class PlaybookPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool | None = None
+    priority: int | None = Field(default=None, ge=-1000, le=1000)
+    auto_approve: bool | None = None
+
+
+class PlaybookImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1, max_length=200_000)
+    format: Literal["auto", "yaml", "json"] = "auto"
+    overwrite: bool = False
+
+
+class PlaybookImportResponse(BaseModel):
+    imported: int
+    ids: list[str]
+
+
+class PlaybookExportResponse(BaseModel):
+    format: str
+    content: str
+    count: int
+
+
+class PlaybookResetResponse(BaseModel):
+    restored: int
+
+
+class PlaybookRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    playbook_id: str | None = None
+    playbook_name: str
+    alert_id: str | None = None
+    host_id: str
+    status: str
+    trigger: str
+    steps: list[dict[str, Any]]
+    actions_created: int
+    error: str | None = None
+    started_at: datetime
+    finished_at: datetime | None = None
+
+
+class PlaybookRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    host_id: HostId
+    alert_id: str | None = Field(default=None, max_length=32)
+
+
+class PlaybookRunResponse(BaseModel):
+    run: PlaybookRunOut
+    actions: list[ActionOut]
+
+
+class PlaybookRunListResponse(BaseModel):
+    items: list[PlaybookRunOut]
+    total: int
+    limit: int
+    offset: int
+
+
+# --------------------------------------------------------------------------- audit log
+class AuditLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    ts: datetime
+    actor: str
+    actor_role: str
+    action: str
+    resource_type: str
+    resource_id: str | None = None
+    host_id: str | None = None
+    outcome: str
+    detail: dict[str, Any]
+    ip: str | None = None
+
+
+class AuditListResponse(BaseModel):
+    items: list[AuditLogOut]
+    total: int
+    limit: int
+    offset: int

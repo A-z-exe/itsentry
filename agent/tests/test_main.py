@@ -29,13 +29,19 @@ class FakeClient:
     """Scripted stand-in for ApiClient (thread-safe)."""
 
     def __init__(
-        self, heartbeat_script: list[Any] | None = None, send_script: list[Any] | None = None
+        self,
+        heartbeat_script: list[Any] | None = None,
+        send_script: list[Any] | None = None,
+        pending_script: list[Any] | None = None,
     ) -> None:
         self.heartbeat_script: deque[Any] = deque(heartbeat_script or [])
         self.send_script: deque[Any] = deque(send_script or [])
+        self.pending_script: deque[Any] = deque(pending_script or [])
         self.heartbeat_payloads: list[dict[str, Any]] = []
         self.send_calls: list[int] = []
         self.batches: list[list[dict[str, Any]]] = []
+        self.pending_calls = 0
+        self.reported: list[dict[str, Any]] = []
         self.closed = False
         self._lock = threading.Lock()
 
@@ -46,7 +52,38 @@ class FakeClient:
                 outcome = self.heartbeat_script.popleft()
                 if isinstance(outcome, BaseException):
                     raise outcome
+                if isinstance(outcome, dict):
+                    return outcome
         return {"next_heartbeat_sec": 30}
+
+    def get_pending_actions(self) -> list[dict[str, Any]]:
+        with self._lock:
+            self.pending_calls += 1
+            if self.pending_script:
+                outcome = self.pending_script.popleft()
+                if isinstance(outcome, BaseException):
+                    raise outcome
+                return list(outcome)
+        return []
+
+    def report_action_result(
+        self,
+        action_id: str,
+        *,
+        status: str,
+        result: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            self.reported.append(
+                {
+                    "action_id": action_id,
+                    "status": status,
+                    "result": dict(result or {}),
+                    "error": error,
+                }
+            )
+        return {"id": action_id, "status": status}
 
     def send_events(self, events: list[dict[str, Any]]) -> dict[str, Any]:
         with self._lock:
@@ -329,11 +366,11 @@ def test_start_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(main_module.threading, "Thread", NoopThread)
     app = AgentApp(fast_config(), client=FakeClient())
     app.start()
-    assert len(created) == 7
-    assert {"fim", "honeypot", "port-scan"} <= set(created)
+    assert len(created) == 8
+    assert {"fim", "honeypot", "port-scan", "actions"} <= set(created)
     assert app._threads
     app.start()
-    assert len(created) == 7
+    assert len(created) == 8
 
 
 def test_phase2_loops_forward_events_to_queue() -> None:
@@ -403,3 +440,152 @@ def test_phase2_loops_forward_events_to_queue() -> None:
         idle.stop()
         thread.join(timeout=2.0)
         assert not thread.is_alive()
+
+
+class RecordingExecutor:
+    def __init__(self) -> None:
+        self.executed: list[dict[str, Any]] = []
+        self.closed = False
+
+    def execute(self, action: dict[str, Any]) -> dict[str, Any]:
+        self.executed.append(dict(action))
+        if action.get("fail"):
+            return {"status": "failed", "result": {}, "error": "boom"}
+        return {"status": "completed", "result": {"ok": True}, "error": None}
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def action_config(**overrides: Any) -> AgentConfig:
+    return fast_config(
+        remote_actions_enabled=True,
+        command_poll_interval_sec=0.02,
+        **overrides,
+    )
+
+
+def test_actions_loop_executes_and_reports_pending_actions() -> None:
+    executor = RecordingExecutor()
+    fake = FakeClient(
+        pending_script=[
+            [
+                {"id": "act_1", "kind": "kill_process", "params": {"pid": 5}},
+                {"id": "act_2", "kind": "quarantine_file", "params": {}, "fail": True},
+                {"kind": "kill_process"},
+            ],
+            [],
+        ]
+    )
+    app = AgentApp(action_config(), client=fake, action_executor=executor)
+    worker = threading.Thread(target=app._actions_loop, name="actions-test", daemon=True)
+    worker.start()
+    try:
+        assert wait_for(lambda: len(fake.reported) >= 2 and fake.pending_calls >= 2)
+    finally:
+        app.stop()
+        worker.join(timeout=5.0)
+    assert not worker.is_alive()
+    assert [item["id"] for item in executor.executed] == ["act_1", "act_2"]
+    by_id = {item["action_id"]: item for item in fake.reported}
+    assert by_id["act_1"]["status"] == "completed"
+    assert by_id["act_1"]["result"] == {"ok": True}
+    assert by_id["act_1"]["error"] is None
+    assert by_id["act_2"]["status"] == "failed"
+    assert by_id["act_2"]["error"] == "boom"
+
+
+def test_actions_loop_survives_poll_and_report_errors() -> None:
+    executor = RecordingExecutor()
+
+    class FlakyClient(FakeClient):
+        def report_action_result(self, action_id: str, **kwargs: Any) -> dict[str, Any]:
+            raise ApiError("report failed", status_code=503)
+
+    fake = FlakyClient(
+        pending_script=[
+            [{"id": "act_9", "kind": "kill_process"}],
+            [],
+        ]
+    )
+    app = AgentApp(action_config(), client=fake, action_executor=executor)
+    worker = threading.Thread(target=app._actions_loop, name="actions-test", daemon=True)
+    worker.start()
+    try:
+        assert wait_for(lambda: len(executor.executed) == 1 and fake.pending_calls >= 2)
+    finally:
+        app.stop()
+        worker.join(timeout=5.0)
+    assert not worker.is_alive()
+
+    # Poll failures are also tolerated.
+    broken = FakeClient(pending_script=[ApiError("down", status_code=503)])
+    app2 = AgentApp(
+        fast_config(remote_actions_enabled=True, command_poll_interval_sec=0.02), client=broken
+    )
+    worker2 = threading.Thread(target=app2._actions_loop, name="actions-test", daemon=True)
+    worker2.start()
+    try:
+        assert wait_for(lambda: broken.pending_calls >= 2)
+    finally:
+        app2.stop()
+        worker2.join(timeout=5.0)
+    assert not worker2.is_alive()
+
+
+def test_actions_loop_idles_when_disabled_and_is_woken_by_heartbeat() -> None:
+    fake = FakeClient(
+        heartbeat_script=[{"next_heartbeat_sec": 30, "pending_actions": 2}],
+        pending_script=[[{"id": "act_wake", "kind": "kill_process"}], []],
+    )
+    executor = RecordingExecutor()
+    app = AgentApp(
+        action_config(heartbeat_interval_sec=5.0),
+        client=fake,
+        action_executor=executor,
+    )
+    threads = [
+        threading.Thread(target=app._heartbeat_loop, name="heartbeat-test", daemon=True),
+        threading.Thread(target=app._actions_loop, name="actions-test", daemon=True),
+    ]
+    for thread in threads:
+        thread.start()
+    try:
+        assert wait_for(lambda: len(executor.executed) == 1)
+        assert app._wake_actions.is_set() or fake.pending_calls >= 1
+    finally:
+        app.stop()
+        for thread in threads:
+            thread.join(timeout=5.0)
+    for thread in threads:
+        assert not thread.is_alive()
+
+    idle_fake = FakeClient(pending_script=[[{"id": "act_never", "kind": "kill_process"}]])
+    idle_executor = RecordingExecutor()
+    idle = AgentApp(fast_config(), client=idle_fake, action_executor=idle_executor)
+    worker = threading.Thread(target=idle._actions_loop, daemon=True)
+    worker.start()
+    try:
+        time.sleep(0.03)
+        assert worker.is_alive()
+        assert idle_fake.pending_calls == 0
+    finally:
+        idle.stop()
+        worker.join(timeout=2.0)
+    assert not worker.is_alive()
+    assert idle_executor.executed == []
+
+
+def test_run_closes_action_executor_on_shutdown() -> None:
+    executor = RecordingExecutor()
+    fake = FakeClient()
+    app = AgentApp(fast_config(), client=fake, action_executor=executor)
+    runner = threading.Thread(target=app.run, name="agent-runner", daemon=True)
+    runner.start()
+    try:
+        assert wait_for(lambda: len(fake.heartbeat_payloads) >= 1)
+    finally:
+        app.stop()
+        runner.join(timeout=5.0)
+    assert not runner.is_alive()
+    assert executor.closed is True

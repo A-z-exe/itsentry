@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 
 from app import __version__
-from app.api import agents, ai, alerts, auth, events, rules, stats
+from app.api import actions, agents, ai, alerts, audit, auth, events, playbooks, rules, stats
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.core.security import hash_password
@@ -24,8 +24,10 @@ from app.services.agent_service import sweep_offline_agents
 from app.services.ai_service import DailyReportScheduler
 from app.services.anomaly_service import scan_anomalies
 from app.services.llm import build_llm_client
+from app.services.playbook_service import seed_default_playbooks
 from app.services.rule_service import seed_default_rules, sync_engine_rules
 from app.services.telegram import TelegramNotifier
+from app.services.ws_hub import ActionHub
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +86,9 @@ async def _anomaly_sweeper(app: FastAPI, interval_sec: int) -> None:
             if not cfg.anomaly_enabled:
                 continue
             with SessionLocal() as db:
-                summary = await scan_anomalies(db, settings=cfg, notifier=app.state.notifier)
+                summary = await scan_anomalies(
+                    db, settings=cfg, notifier=app.state.notifier, hub=app.state.action_hub
+                )
             if summary.anomalies_created:
                 logger.info(
                     "Anomaly scan created alerts",
@@ -119,9 +123,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         Base.metadata.create_all(bind=engine)
         seed_admin(cfg)
+        app.state.action_hub.bind_loop(asyncio.get_running_loop())
         with SessionLocal() as db:
             seed_default_rules(db)
             sync_engine_rules(db, app.state.alert_engine)
+            seed_default_playbooks(db)
+            db.commit()
         sweeper = asyncio.create_task(
             _offline_sweeper(cfg.sweeper_interval_sec, cfg.heartbeat_timeout_sec)
         )
@@ -139,6 +146,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            app.state.action_hub.bind_loop(None)
             for task in tasks:
                 task.cancel()
             for task in tasks:
@@ -155,6 +163,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.alert_engine = build_engine_from_settings(cfg)
     app.state.notifier = TelegramNotifier(cfg)
     app.state.llm = build_llm_client(cfg)
+    app.state.action_hub = ActionHub()
 
     app.add_middleware(
         CORSMiddleware,
@@ -172,6 +181,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(rules.router)
     app.include_router(stats.router)
     app.include_router(ai.router)
+    app.include_router(actions.router)
+    app.include_router(actions.agent_router)
+    app.include_router(actions.ws_router)
+    app.include_router(playbooks.router)
+    app.include_router(audit.router)
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:

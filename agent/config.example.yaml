@@ -3,7 +3,10 @@
 #   SENTINEL_MANAGER_URL, SENTINEL_AGENT_API_KEY, SENTINEL_HOST_ID,
 #   SENTINEL_VERIFY_TLS, SENTINEL_LOG_LEVEL, SENTINEL_HEARTBEAT_INTERVAL_SEC,
 #   SENTINEL_FIM_ENABLED, SENTINEL_HONEYPOT_ENABLED, SENTINEL_HONEYPOT_PORTS,
-#   SENTINEL_PORT_SCAN_ENABLED
+#   SENTINEL_PORT_SCAN_ENABLED, SENTINEL_REMOTE_ACTIONS_ENABLED,
+#   SENTINEL_COMMAND_POLL_INTERVAL_SEC, SENTINEL_QUARANTINE_DIR,
+#   SENTINEL_ALLOW_NETWORK_ISOLATION, SENTINEL_DRY_RUN_ACTIONS,
+#   SENTINEL_ISOLATION_MAX_SEC
 
 manager_url: "http://localhost:8000"
 api_key: "change-me-agent-api-key"
@@ -56,6 +59,17 @@ port_scan_enabled: true
 port_scan_threshold_ports: 10
 port_scan_window_sec: 5
 port_scan_interval_sec: 2
+
+# Phase 4: Remote response actions (opt-in; disabled by default).
+remote_actions_enabled: false
+command_poll_interval_sec: 5
+# quarantine_dir: "C:\\ProgramData\\Sentinel\\quarantine"
+# network_isolate requires this explicit flag on the endpoint; rules are only
+# applied on Windows and are auto-removed after isolation_max_sec.
+allow_network_isolation: false
+# When true every action is simulated (nothing is killed/moved/changed).
+dry_run_actions: false
+isolation_max_sec: 1800
 
 # Transport security
 verify_tls: true

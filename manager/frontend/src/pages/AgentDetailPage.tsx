@@ -10,6 +10,7 @@ import {
 } from '../lib/format';
 import type { AgentDetail } from '../types';
 import { SeverityBadge } from '../components/SeverityBadge';
+import { HostActionsPanel } from '../components/HostActionsPanel';
 import { EmptyState, ErrorBanner, LoadingBlock, PageHeader } from '../components/ui';
 
 function InfoItem({ label, value }: { label: string; value: string }) {
@@ -145,6 +146,8 @@ export function AgentDetailPage() {
           <InfoItem label="هشدارهای باز" value={formatNumber(agent.open_alerts)} />
         </dl>
       </section>
+
+      <HostActionsPanel hostId={agent.id} />
 
       <section className="card mb-6 overflow-hidden">
         <div className="border-b border-slate-800 px-5 py-4">

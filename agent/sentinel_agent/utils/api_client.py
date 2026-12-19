@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -118,14 +119,19 @@ class ApiClient:
                 return self._fetch_token()
             return self._token
 
-    def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    def _request(
+        self, method: str, path: str, body: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         url = f"{self.config.manager_url}{path}"
         last_error: ApiError | None = None
         for attempt in range(2):
             token = self._get_token(force_refresh=attempt > 0)
             headers = {"Authorization": f"Bearer {token}"}
             try:
-                response = self._http().post(url, json=body, headers=headers)
+                if method == "GET":
+                    response = self._http().get(url, headers=headers)
+                else:
+                    response = self._http().request(method, url, json=body, headers=headers)
             except httpx.HTTPError as exc:
                 raise ApiError(f"Request to {path} failed: {type(exc).__name__}") from exc
             if response.status_code == 401 and attempt == 0:
@@ -154,6 +160,12 @@ class ApiClient:
             return data
         raise last_error or ApiError("Authentication failed", status_code=401)
 
+    def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", path, body)
+
+    def _get(self, path: str) -> dict[str, Any]:
+        return self._request("GET", path)
+
     # ------------------------------------------------------------------ endpoints
     def heartbeat(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Send a heartbeat and return the server response."""
@@ -169,3 +181,37 @@ class ApiClient:
             raise ValueError(f"at most {MAX_EVENTS_PER_BATCH} events per batch")
         body = {"host_id": self.config.host_id, "events": events}
         return self._post("/api/v1/agents/events", body)
+
+    def _host_path(self, suffix: str) -> str:
+        host = quote(self.config.host_id, safe="")
+        return f"/api/v1/agents/{host}{suffix}"
+
+    def get_pending_actions(self) -> list[dict[str, Any]]:
+        """Fetch actions queued for this host (Manager marks them delivered)."""
+        data = self._get(self._host_path("/actions/pending"))
+        actions = data.get("actions")
+        if not isinstance(actions, list) or not all(
+            isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
+            for item in actions
+        ):
+            raise ApiError("Malformed pending actions response")
+        return actions
+
+    def report_action_result(
+        self,
+        action_id: str,
+        *,
+        status: str,
+        result: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> dict[str, Any]:
+        """Report the terminal status of one remote action."""
+        if status not in {"completed", "failed"}:
+            raise ValueError("status must be 'completed' or 'failed'")
+        if not action_id:
+            raise ValueError("action_id must not be empty")
+        body: dict[str, Any] = {"status": status, "result": result or {}}
+        if error:
+            body["error"] = error[:2000]
+        path = self._host_path(f"/actions/{quote(action_id, safe='')}/result")
+        return self._post(path, body)

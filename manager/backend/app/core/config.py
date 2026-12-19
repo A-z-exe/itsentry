@@ -76,6 +76,17 @@ class Settings(BaseSettings):
     daily_report_hour_utc: int = 7
     daily_report_check_sec: int = 300
 
+    # Response actions, playbooks and audit (Phase 4).
+    response_enabled: bool = True
+    action_confirmation_ttl_sec: int = 300
+    action_delivery_ttl_sec: int = 3600
+    action_confirm_required_kinds: str = (
+        "kill_process,network_isolate,quarantine_file,screen_capture"
+    )
+    playbook_enabled: bool = True
+    max_action_result_bytes: int = 2_000_000
+    action_result_event_max_chars: int = 4000
+
     # Misc
     cors_origins: str = "http://localhost:3000,http://localhost:5173"
 
@@ -100,6 +111,15 @@ class Settings(BaseSettings):
     @property
     def suspicious_process_list(self) -> list[str]:
         return [p.strip().lower() for p in self.suspicious_processes.split(",") if p.strip()]
+
+    @property
+    def action_confirm_required_set(self) -> set[str]:
+        """Action kinds that require two-step confirmation."""
+        return {
+            item.strip().lower()
+            for item in self.action_confirm_required_kinds.split(",")
+            if item.strip()
+        }
 
     @property
     def is_production(self) -> bool:

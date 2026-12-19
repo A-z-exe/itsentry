@@ -5,11 +5,11 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 import yaml
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_alert_engine, get_current_user
+from app.api.deps import get_alert_engine, get_current_user, require_admin
 from app.db.session import get_db
 from app.engines.alert_engine import AlertEngine
 from app.engines.rule_models import (
@@ -29,6 +29,7 @@ from app.schemas import (
     RuleResetResponse,
 )
 from app.services import rule_service
+from app.services.audit_service import client_ip, record_audit
 
 router = APIRouter(prefix="/api/v1/rules", tags=["rules"])
 
@@ -91,12 +92,12 @@ def list_rules(
 @router.post("", response_model=RuleOut, status_code=status.HTTP_201_CREATED)
 def create_rule(
     body: RuleDefinition,
-    user: Annotated[User, Depends(get_current_user)],
+    request: Request,
+    user: Annotated[User, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
     engine: Annotated[AlertEngine, Depends(get_alert_engine)],
 ) -> RuleOut:
     """Create a custom rule and hot-reload the alert engine."""
-    del user
     if db.get(Rule, body.id) is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -105,6 +106,16 @@ def create_rule(
     is_builtin = body.id in rule_service.default_rule_ids()
     row = rule_service.definition_to_row(body, is_builtin=is_builtin)
     db.add(row)
+    record_audit(
+        db,
+        action="rule.create",
+        actor=user.username,
+        actor_role=user.role,
+        resource_type="rule",
+        resource_id=row.id,
+        detail={"name": row.name},
+        ip=client_ip(request),
+    )
     db.commit()
     db.refresh(row)
     _sync(db, engine)
@@ -126,12 +137,12 @@ def export_rules(
 @router.post("/import", response_model=RuleImportResponse)
 def import_rules(
     body: RuleImportRequest,
-    user: Annotated[User, Depends(get_current_user)],
+    request: Request,
+    user: Annotated[User, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
     engine: Annotated[AlertEngine, Depends(get_alert_engine)],
 ) -> RuleImportResponse:
     """Import YAML/JSON rules (upsert by id, or replace the whole set)."""
-    del user
     try:
         definitions = parse_rules_document(body.content, fmt=body.format)
     except (ValueError, yaml.YAMLError, ValidationError) as exc:
@@ -140,6 +151,21 @@ def import_rules(
             detail=f"سند قوانین نامعتبر است: {_validation_detail(exc)}",
         ) from exc
     rule_service.replace_or_upsert_rules(db, definitions, replace=body.replace)
+    record_audit(
+        db,
+        action="rule.import",
+        actor=user.username,
+        actor_role=user.role,
+        resource_type="rule",
+        resource_id=None,
+        detail={
+            "replace": body.replace,
+            "imported": len(definitions),
+            "ids": [item.id for item in definitions],
+        },
+        ip=client_ip(request),
+    )
+    db.commit()
     _sync(db, engine)
     rows = rule_service.list_rule_rows(db)
     return RuleImportResponse(imported=len(definitions), rules=[_rule_out(row) for row in rows])
@@ -147,13 +173,24 @@ def import_rules(
 
 @router.post("/reset", response_model=RuleResetResponse)
 def reset_rules(
-    user: Annotated[User, Depends(get_current_user)],
+    request: Request,
+    user: Annotated[User, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
     engine: Annotated[AlertEngine, Depends(get_alert_engine)],
 ) -> RuleResetResponse:
     """Restore the built-in default rule set."""
-    del user
     rule_service.reset_rules(db)
+    record_audit(
+        db,
+        action="rule.reset",
+        actor=user.username,
+        actor_role=user.role,
+        resource_type="rule",
+        resource_id=None,
+        detail={},
+        ip=client_ip(request),
+    )
+    db.commit()
     _sync(db, engine)
     rows = rule_service.list_rule_rows(db)
     return RuleResetResponse(rules=[_rule_out(row) for row in rows])
@@ -177,12 +214,12 @@ def get_rule(
 def replace_rule(
     rule_id: str,
     body: RuleDefinition,
-    user: Annotated[User, Depends(get_current_user)],
+    request: Request,
+    user: Annotated[User, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
     engine: Annotated[AlertEngine, Depends(get_alert_engine)],
 ) -> RuleOut:
     """Replace a rule definition entirely (id must match the path)."""
-    del user
     if body.id != rule_id:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -192,6 +229,16 @@ def replace_rule(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="قانون پیدا نشد")
     rule_service.apply_definition(row, body)
+    record_audit(
+        db,
+        action="rule.update",
+        actor=user.username,
+        actor_role=user.role,
+        resource_type="rule",
+        resource_id=row.id,
+        detail={"mode": "replace", "name": row.name},
+        ip=client_ip(request),
+    )
     db.commit()
     db.refresh(row)
     _sync(db, engine)
@@ -202,12 +249,12 @@ def replace_rule(
 def patch_rule(
     rule_id: str,
     body: RulePatch,
-    user: Annotated[User, Depends(get_current_user)],
+    request: Request,
+    user: Annotated[User, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
     engine: Annotated[AlertEngine, Depends(get_alert_engine)],
 ) -> RuleOut:
     """Partially update a rule (e.g. toggle ``enabled``) and hot-reload."""
-    del user
     row = db.get(Rule, rule_id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="قانون پیدا نشد")
@@ -221,6 +268,16 @@ def patch_rule(
             detail=f"تغییرات نامعتبر است: {_validation_detail(exc)}",
         ) from exc
     rule_service.apply_definition(row, updated)
+    record_audit(
+        db,
+        action="rule.update",
+        actor=user.username,
+        actor_role=user.role,
+        resource_type="rule",
+        resource_id=row.id,
+        detail={"mode": "patch", "changed": changes},
+        ip=client_ip(request),
+    )
     db.commit()
     db.refresh(row)
     _sync(db, engine)
@@ -230,15 +287,25 @@ def patch_rule(
 @router.delete("/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_rule(
     rule_id: str,
-    user: Annotated[User, Depends(get_current_user)],
+    request: Request,
+    user: Annotated[User, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
     engine: Annotated[AlertEngine, Depends(get_alert_engine)],
 ) -> Response:
     """Delete a rule by id and hot-reload the alert engine."""
-    del user
     row = db.get(Rule, rule_id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="قانون پیدا نشد")
+    record_audit(
+        db,
+        action="rule.delete",
+        actor=user.username,
+        actor_role=user.role,
+        resource_type="rule",
+        resource_id=rule_id,
+        detail={"name": row.name},
+        ip=client_ip(request),
+    )
     db.delete(row)
     db.commit()
     _sync(db, engine)

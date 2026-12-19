@@ -7,6 +7,77 @@ Format based on [Keep a Changelog](https://keepachangelog.com/) and [SemVer](htt
 
 ---
 
+## [0.4.0-response] — 2026-12-19
+
+### Added
+- **Response actions backend (`app/models/response.py`, `app/services/action_service.py`, `app/api/actions.py`)**
+  - New tables via Alembic migration `0004_response` (`down_revision="0003_ai"`): `agent_actions`, `playbooks`, `playbook_runs`, `audit_logs`.
+  - Action kinds: `kill_process`, `network_isolate`, `network_restore`, `screen_capture`, `quarantine_file`, `restore_file` with strict Pydantic/engine parameter validation (`app/engines/action_models.py`): `pid` integer ≥ 4, bounded strings, `monitor 0–16`, `format png|jpeg`, `max_width 64–16384`; template rendering for `{{detail.pid}}` style placeholders.
+  - Action lifecycle statuses `pending_confirmation`, `pending`, `delivered`, `completed`, `failed`, `expired`, `cancelled`; TTL expiry via `SENTINEL_ACTION_DELIVERY_TTL_SEC` and confirmation TTL via `SENTINEL_ACTION_CONFIRMATION_TTL_SEC`.
+  - Two-step confirmation for sensitive kinds (`kill_process`, `network_isolate`, `quarantine_file`, `screen_capture` by default, configurable via `SENTINEL_ACTION_CONFIRM_REQUIRED_KINDS`): single-use token stored only as SHA-256 hash, returned once at creation or reissue (`POST /{id}/confirmation-token` invalidates the previous token), never included in WebSocket pushes or logs. Wrong/stale token → `400`, confirming/cancelling in invalid state → `409`, missing resources → `404`.
+  - User API: `GET/POST /api/v1/actions`, `GET /api/v1/actions/{id}`, `POST /{id}/confirmation-token`, `POST /{id}/confirm`, `POST /{id}/cancel` (admin-only mutations, any authenticated user can read). Action creation accepts an optional `alert_id` that must belong to the same host.
+  - Agent delivery API: `GET /api/v1/agents/{host_id}/actions/pending` (marks actions `delivered`) and `POST /api/v1/agents/{host_id}/actions/{action_id}/result`. Recording a result is idempotent for terminal actions, creates a `response.action_result` event and an `action.result` audit entry.
+  - `record_action_result` stores bounded `result` payloads (`SENTINEL_MAX_ACTION_RESULT_BYTES`) and truncated result event snapshots (`SENTINEL_ACTION_RESULT_EVENT_MAX_CHARS`).
+- **Playbook engine (`app/engines/playbook_models.py`, `app/services/playbook_service.py`, `app/api/playbooks.py`, `default_playbooks.yaml`)**
+  - YAML/JSON playbook documents with 1–10 actions, trigger filters (categories, severities, optional `host_ids`), priority, `enabled` and `auto_approve` flags; Pydantic `extra="forbid"` and id pattern validation.
+  - Two built-in playbooks seeded **disabled** by default and restored on reset: `auto-isolate-critical` (priority 100; isolates a host on critical `SUSPICIOUS_PROC` / `SENSITIVE_FILE_CHANGE` / `HONEYPOT_TOUCHED` / `PANEL_ACCESS_ATTEMPT`) and `quarantine-suspicious-process` (priority 90; kills the offending PID and isolates the host on high/critical `SUSPICIOUS_PROC`).
+  - Alert-driven auto-run wired into ingest: matching enabled playbooks (priority order) create `playbook_runs` and actions; `auto_approve=true` queues actions immediately with `confirmed_by="playbook:auto_approve"`, otherwise sensitive actions wait for manual confirmation. Playbook actions carry `source="playbook"`, `requested_by="system"`, `requested_role="playbook"`.
+  - Playbook API: `GET/POST /api/v1/playbooks`, `GET/PUT/PATCH/DELETE /api/v1/playbooks/{id}`, `GET /api/v1/playbooks/export?format=yaml|json`, `POST /api/v1/playbooks/import` (`format auto|yaml|json`, `overwrite`), `POST /api/v1/playbooks/reset`, `POST /api/v1/playbooks/{id}/run` (manual run allowed even for disabled playbooks), `GET /api/v1/playbooks/runs` and `GET /api/v1/playbooks/runs/{run_id}`.
+  - Run statuses: `completed` when every action was created, `partial` when some failed creation, `failed` when none were created; steps record per-action outcomes. Deleting a playbook keeps run history with `playbook_id` set to null.
+- **Real-time agent WebSocket (`app/services/ws_hub.py`, `app/api/actions.py`)**
+  - `WS /api/v1/ws/agents/{host_id}?token=<agent JWT>` (or `Authorization: Bearer`): requires `scope="agent"` and matching `host_id`; invalid/absent token or user token is rejected before accepting (`4401`/`4403`, HTTP `403` at handshake). Sends `{"type":"connected","host_id",...,"pending_actions":N}`, answers `ping` with `pong`, accepts `result` messages persisted via `result_ack` (`ok`, `action_id`, `status` or `detail`), and returns `error` for invalid JSON/unknown message types.
+  - `ActionHub` pushes `{"type":"action","action":<snapshot>}` immediately when a sensitive action is confirmed, a pending action is created, or a playbook creates a queued action. Snapshots never include confirmation tokens.
+- **Audit log (`app/models/response.py`, `app/services/audit_service.py`, `app/api/audit.py`)**
+  - Every admin mutation that reaches the service handler records actor, role, action name, resource, host, outcome (`success`/`failure`/`denied`), detail and client IP: `action.create`, `action.confirm`, `action.cancel`, `action.confirmation_token`, `action.result`, `playbook.create/update/delete/import/reset/run`, `rule.create/update/delete/import/reset`, `alert.ack`. Failed confirmations/cancellations and service-level denied requests (e.g. alert/host mismatch, disabled response) are audited too; requests rejected earlier by authentication/RBAC (`401`/`403`) never reach the handler and are not written to `audit_logs`.
+  - `GET /api/v1/audit` (admin-only) with filters `actor`, `action`, `resource_type`, `host_id`, `outcome`, `since`, `until` and `limit` (1–500) / `offset`, newest first.
+- **RBAC enforcement (`app/api/deps.py`)**
+  - `require_admin` dependency returns `403` for non-admin users on all Phase 4 mutations (actions create/confirm/cancel/reissue-token, playbook create/update/delete/import/reset/run) and on the audit log; the same dependency now also guards rule mutations and `POST /api/v1/alerts/{id}/ack`. `analyst` users retain read access to actions, playbooks, rules and alerts.
+- **Agent response executor (`agent/sentinel_agent/modules/actions.py`, `config.py`, `main.py`, `utils/api_client.py`)**
+  - `ActionExecutor.execute` with safety gates: `remote_actions_enabled` (default `false`), `dry_run_actions` (simulation without side effects), `allow_network_isolation` (separate opt-in for real firewall isolation), own-PID refusal and minimum PID 4 for `kill_process`.
+  - Real `kill_process` via `psutil` (optional image-name check, reports `{pid, name, terminated, dry_run}`), real `quarantine_file` move into `quarantine_dir` (`<id>.bin` + `<id>.json` metadata with SHA-256 and original path, size cap `MAX_QUARANTINE_FILE_BYTES` 512 MB), `restore_file` verifying SHA-256 and refusing to overwrite existing files, `screen_capture` via Pillow when available (bounded PNG/JPEG, max width, data URL result) or explicit unsupported error, `network_isolate`/`network_restore` using Windows Firewall rules (`Sentinel-Isolate-Block`, `Sentinel-Isolate-Allow-Manager`) with automatic expiry timer (`isolation_max_sec`, default 1800 s; `close()` cancels it).
+  - Agent configuration fields (env overridable): `remote_actions_enabled` (`SENTINEL_REMOTE_ACTIONS_ENABLED`), `command_poll_interval_sec` (`SENTINEL_COMMAND_POLL_INTERVAL_SEC`), `quarantine_dir` (`SENTINEL_QUARANTINE_DIR`), `allow_network_isolation` (`SENTINEL_ALLOW_NETWORK_ISOLATION`), `dry_run_actions` (`SENTINEL_DRY_RUN_ACTIONS`), `isolation_max_sec` (`SENTINEL_ISOLATION_MAX_SEC`).
+  - `AgentApp` adds an eighth daemon thread (`actions`) that polls pending actions every `command_poll_interval_sec` and wakes early when the WebSocket reports pending work; agent JWT remains host-bound.
+- **Dashboard (React)**
+  - New routes and navigation items: `/response` «پاسخ», `/playbooks` «پلی‌بوک‌ها», `/audit` «ممیزی».
+  - `ResponsePage` + `ActionCreator` (create action dialog with kind-specific parameter fields, confirmation token step for sensitive kinds, confirm/cancel actions list and detail view), `HostActionsPanel` embedded in `AgentDetailPage` for host-scoped actions.
+  - `PlaybooksPage`: list/priority/enabled/auto-approve display, enable/disable and auto-approve toggles via PATCH, YAML/JSON export, import with overwrite, reset, manual run dialog, run history view.
+  - `AuditPage`: filterable audit log table (actor, action, resource type, host, outcome, date range, pagination) with expandable detail.
+  - Client helpers/types in `src/lib/response.ts`, `src/lib/api.ts`, `src/types.ts`; Phase 4 env flags in `.env.example` and Compose files.
+- **E2E & docs**
+  - `scripts/e2e_response.py`: real uvicorn backend + temporary SQLite + real `sentinel_agent` subprocess covering health/version 0.4.0, two-step confirmation (wrong/stale token rejected, reissue invalidates, cancel → late confirm 409), real kill of a spawned dummy process, real quarantine + byte-identical restore, screen capture capability gate, network isolation safety gate, playbook auto-run from a critical alert with rendered PID and real kill, YAML/JSON export, import/conflict/overwrite/422, manual run, reset to disabled defaults, WebSocket auth/rejection/ping/error/push/result persistence, analyst RBAC 403s, audit log contents and `response.action_result` events.
+  - Docs updated: `docs/API.md` Phase 4 endpoints/protocol, `docs/ARCHITECTURE.md` response data flow/WS/data model, `docs/SECURITY.md` section 10, `README.md`, `PROGRESS.md`, `TEST_CHECKLIST.html` (unchanged items p4-1..p4-11, statuses remain browser-local only).
+  - Version bumped to `0.4.0` (backend, agent, frontend).
+
+### Changed
+- `app/main.py` registers the action hub, Phase 4 routers and audit/playbook wiring; `app/api/agents.py` and alert creation paths trigger matching playbooks after a new alert is stored.
+- `app/api/rules.py` now audits rule mutations and restricts mutations to administrators (read paths remain available to all authenticated users).
+- `AlertOut`/alert listing unchanged in shape; new event type `response.action_result` is emitted when an agent reports an action result.
+- `ActionOut` never exposes confirmation token hashes; the token is only present in create/reissue responses.
+
+### Security
+- **Two-step confirmation**: sensitive remote actions cannot leave `pending_confirmation` without the correct single-use token; only the SHA-256 hash is stored; tokens expire after `SENTINEL_ACTION_CONFIRMATION_TTL_SEC` and reissuing invalidates prior tokens. Tokens are excluded from WebSocket snapshots and audit details.
+- **RBAC**: admin-only action mutations, playbook mutations/import/reset/run, rule mutations and audit log access; analyst role is read-only for response resources (`403` with Persian message).
+- **Audit trail**: administrative and security-sensitive operations are recorded with outcome and source IP, including failed confirmations/cancellations and service-level denied requests (`401`/`403` rejections from auth/RBAC happen before handlers and are not stored in `audit_logs`).
+- **Agent safety gates**: remote action execution is off by default; dry-run mode exists; network isolation and Windows firewall changes require a separate explicit flag and auto-expire; agents refuse to kill their own process or PIDs below 4; quarantine/restore verifies SHA-256 and never overwrites existing files on restore.
+- **WebSocket auth**: agent-scoped JWT bound to `host_id`; user tokens and mismatched hosts are rejected before the connection is accepted; results are written with the same validation and idempotency as the REST result endpoint.
+- **Playbooks**: built-in auto-approved playbooks ship disabled; `auto_approve` is an explicit per-playbook setting; YAML is parsed with `yaml.safe_load` only, documents are size-capped and validated with `extra="forbid"`; import/overwrite is admin-only.
+- **Screen capture & legal**: capture is only available through the explicit sensitive action flow (two-step confirmation and audit record) and is intended for incident response on organization-managed devices with employee notice/consent and applicable privacy law (e.g. GDPR/local data-protection rules); images may contain personal data and should be handled accordingly. Detailed guidance in `docs/SECURITY.md` §10.
+
+### Tests
+- Backend: full pytest suite passed with `--cov=app` (98% coverage); new tests in `test_action_models.py`, `test_action_service.py`, `test_actions_api.py`, `test_playbooks.py`, `test_audit_api.py`; `ruff check` and `black --check` clean.
+- Agent: full pytest suite passed (including new `tests/test_actions.py`); `ruff`/`black` clean.
+- Frontend: 89 tests passed in 15 test files (incl. `ResponsePage`, `PlaybooksPage`, `AuditPage`); ESLint, Prettier check and production build clean.
+- E2E: `scripts/e2e_response.py` passed (`E2E PASSED (Phase 4)`); Alembic `upgrade head` on a fresh SQLite database verified `0004_response`.
+
+### Known limitations
+- Docker CLI remains unavailable in the build environment, so `docker compose up` was not executed; root and `manager/` Compose files were validated with a YAML parser. The full Phase 4 flow was exercised with real local processes, a temporary SQLite database and a real agent subprocess via `scripts/e2e_response.py`.
+- Pillow is not installed in the backend or agent virtualenv in this environment, so E2E verifies the graceful `screen_capture` capability-gate failure; real screenshot capture is covered by unit tests with a fake Pillow and requires `Pillow` installed on the agent host.
+- Real `network_isolate` firewall changes require running the agent with elevated privileges and explicitly setting `allow_network_isolation`; E2E verifies the default safety gate blocks it. Windows Firewall rule execution itself is not exercised in this test environment.
+- Playbook run history and actions have no automatic retention/cleanup policy yet; for very long-lived deployments consider periodic pruning.
+- Alert acknowledgement and rule mutations by analysts now return `403` (admin-only) as part of Phase 4 RBAC; the full RBAC feature is still listed under Phase 5.
+
+---
+
 ## [0.3.0-ai] — 2026-12-17
 
 ### Added
