@@ -176,7 +176,7 @@ Agent جدید در `agents` ساخته (upsert) و `last_seen`/`is_online=true`
 ```
 
 ### `GET /health`
-بدون احراز هویت: `{ "status": "ok", "version": "0.3.0", "database": "ok", "telegram": "dry_run" | "configured" | "disabled" }`
+بدون احراز هویت: `{ "status": "ok", "version": "1.0.0", "database": "ok", "telegram": "dry_run" | "configured" | "disabled" }`
 
 ## کدهای خطا
 بدنه خطاهای FastAPI: `{ "detail": "..." }`. برای `422` لیست خطاهای اعتبارسنجی در `detail` برمی‌گردد. خطاهای غیرمنتظره به‌صورت `500` با پیام عمومی و ثبت stack trace در لاگ JSON سرور پاسخ داده می‌شوند.

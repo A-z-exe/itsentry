@@ -52,6 +52,8 @@ export const PLAYBOOK_RUN_STATUS_LABELS: Record<string, string> = {
 export const ROLE_LABELS: Record<string, string> = {
   admin: 'مدیر',
   analyst: 'تحلیلگر',
+  auditor: 'ممیزی‌گر',
+  viewer: 'بیننده',
 };
 
 export function actionKindLabel(kind: string): string {

@@ -17,7 +17,7 @@
 | ۲ | Detection (Rule Engine + FIM + Honeypot) | ✅ کامل | `v0.2.0-detection` |
 | ۳ | AI (Assistant + Anomaly Detection) | ✅ کامل | `v0.3.0-ai` |
 | ۴ | Response (Remote Control + Playbook + Audit) | ✅ کامل | `v0.4.0-response` |
-| ۵ | Advanced (Threat Intel + YARA + SOAR + Compliance) | ⬜ | `v1.0.0` |
+| ۵ | Advanced (Threat Intel + YARA + SOAR + Compliance) | ✅ کامل | `v1.0.0` |
 
 جزئیات: [`PROGRESS.md`](PROGRESS.md) · چک‌لیست تست: [`TEST_CHECKLIST.html`](TEST_CHECKLIST.html) · تغییرات: [`CHANGELOG.md`](CHANGELOG.md) · مستندات: [`docs/`](docs/)
 

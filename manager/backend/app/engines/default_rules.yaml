@@ -86,3 +86,30 @@ rules:
     operator: gte
     threshold_mb: 100
     window_sec: 60
+
+  - id: usb-device-connected
+    name: "اتصال دستگاه USB"
+    description: "اتصال یک دستگاه ذخیره‌سازی قابل حمل یا دستگاه USB ثبت شد"
+    enabled: true
+    event_type: usb.device
+    category: USB_DEVICE
+    severity: high
+    priority: 25
+
+  - id: dlp-violation
+    name: "نقض سیاست DLP"
+    description: "انتقال داده حساس یا الگوی اطلاعات محرمانه توسط Agent شناسایی شد"
+    enabled: true
+    event_type: dlp.violation
+    category: DLP_VIOLATION
+    severity: critical
+    priority: 35
+
+  - id: dns-anomaly
+    name: "آنومالی DNS"
+    description: "پرس‌وجوی DNS مشکوک (دامنه طولانی، پرترافیک یا مرتبط با C2) شناسایی شد"
+    enabled: true
+    event_type: dns.anomaly
+    category: DNS_ANOMALY
+    severity: high
+    priority: 25

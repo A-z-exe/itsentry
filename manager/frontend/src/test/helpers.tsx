@@ -51,6 +51,7 @@ export interface MockResult {
   status?: number;
   body?: unknown;
   rawBody?: string;
+  contentType?: string;
 }
 
 export type RouteHandler = (request: MockRequest) => MockResult | undefined;
@@ -81,7 +82,10 @@ export function mockFetch(handler: RouteHandler) {
     const status = result.status ?? 200;
     if (status === 204) return new Response(null, { status });
     const text = result.rawBody ?? JSON.stringify(result.body ?? {});
-    return new Response(text, { status, headers: { 'Content-Type': 'application/json' } });
+    return new Response(text, {
+      status,
+      headers: { 'Content-Type': result.contentType ?? 'application/json' },
+    });
   });
   vi.stubGlobal('fetch', fn);
   return { fn, calls };

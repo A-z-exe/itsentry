@@ -87,6 +87,23 @@ class Settings(BaseSettings):
     max_action_result_bytes: int = 2_000_000
     action_result_event_max_chars: int = 4000
 
+    # Advanced platform features (Phase 5).
+    threat_intel_enabled: bool = False
+    abuseipdb_api_key: str = ""
+    virustotal_api_key: str = ""
+    threat_intel_base_url_abuseipdb: str = "https://api.abuseipdb.com/api/v2"
+    threat_intel_base_url_virustotal: str = "https://www.virustotal.com/api/v3"
+    threat_intel_timeout_sec: float = 10.0
+    threat_intel_cache_ttl_sec: int = 3600
+    yara_enabled: bool = True
+    yara_max_scan_bytes: int = 1_000_000
+    yara_max_rules: int = 200
+    compliance_enabled: bool = True
+    compliance_org_name: str = "Sentinel Security"
+    multi_tenant_enabled: bool = True
+    default_tenant_id: str = "default"
+    default_tenant_name: str = "Default Tenant"
+
     # Misc
     cors_origins: str = "http://localhost:3000,http://localhost:5173"
 
@@ -124,6 +141,21 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.env.lower() == "production"
+
+    @property
+    def configured_threat_intel_sources(self) -> list[str]:
+        """Return the external threat-intel providers that have API keys configured."""
+        sources: list[str] = []
+        if self.threat_intel_enabled:
+            if self.abuseipdb_api_key:
+                sources.append("abuseipdb")
+            if self.virustotal_api_key:
+                sources.append("virustotal")
+        return sources
+
+    @property
+    def threat_intel_available(self) -> bool:
+        return bool(self.configured_threat_intel_sources)
 
 
 @lru_cache

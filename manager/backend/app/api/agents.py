@@ -16,6 +16,8 @@ from app.api.deps import (
     get_alert_engine,
     get_current_user,
     get_notifier,
+    get_registration_tenant_id,
+    get_tenant_id,
 )
 from app.core.config import Settings, get_settings
 from app.core.utils import normalize_utc, utcnow
@@ -61,6 +63,7 @@ def heartbeat(
     principal: Annotated[AgentPrincipal, Depends(get_agent_principal)],
     db: Annotated[Session, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_settings)],
+    tenant_id: Annotated[str, Depends(get_registration_tenant_id)],
 ) -> HeartbeatResponse:
     """Register or refresh an agent's presence (upsert)."""
     ensure_host_allowed(principal, body.host_id)
@@ -69,6 +72,7 @@ def heartbeat(
     if agent is None:
         agent = Agent(
             id=body.host_id,
+            tenant_id=tenant_id,
             machine=body.machine or body.host_id,
             os=body.os,
             os_ver=body.os_ver,
@@ -176,6 +180,7 @@ def list_agents(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_settings)],
+    tenant_id: Annotated[str, Depends(get_tenant_id)],
     status_filter: Annotated[Literal["online", "offline"] | None, Query(alias="status")] = None,
     search: Annotated[str | None, Query(max_length=100)] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
@@ -187,7 +192,7 @@ def list_agents(
     timeout = settings.heartbeat_timeout_sec
     cutoff = now - timedelta(seconds=timeout)
 
-    filters = []
+    filters = [Agent.tenant_id == tenant_id]
     if status_filter == "online":
         filters.append(Agent.last_seen >= cutoff)
     elif status_filter == "offline":
@@ -236,11 +241,12 @@ def get_agent(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_settings)],
+    tenant_id: Annotated[str, Depends(get_tenant_id)],
 ) -> AgentDetail:
     """Return one agent with its 10 latest events and open alerts."""
     del user
     agent = db.get(Agent, host_id)
-    if agent is None:
+    if agent is None or agent.tenant_id != tenant_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent پیدا نشد")
     now = utcnow()
     events_map, alerts_map = agent_activity_counts(db, [agent.id], now)

@@ -366,11 +366,11 @@ def test_start_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(main_module.threading, "Thread", NoopThread)
     app = AgentApp(fast_config(), client=FakeClient())
     app.start()
-    assert len(created) == 8
-    assert {"fim", "honeypot", "port-scan", "actions"} <= set(created)
+    assert len(created) == 11
+    assert {"fim", "honeypot", "port-scan", "usb", "dlp", "dns", "actions"} <= set(created)
     assert app._threads
     app.start()
-    assert len(created) == 8
+    assert len(created) == 11
 
 
 def test_phase2_loops_forward_events_to_queue() -> None:
@@ -430,8 +430,21 @@ def test_phase2_loops_forward_events_to_queue() -> None:
     assert len(connections) == 12
     assert connections[-1]["scan_detected"] is True
 
+    # Phase 5 collectors also stay disabled by default.
+    phase5_defaults = fast_config()
+    assert phase5_defaults.usb_control_enabled is False
+    assert phase5_defaults.dlp_enabled is False
+    assert phase5_defaults.dns_monitor_enabled is False
+
     # Disabled modules simply wait for stop without touching their collectors.
-    for name in ("_fim_loop", "_honeypot_loop", "_port_scan_loop"):
+    for name in (
+        "_fim_loop",
+        "_honeypot_loop",
+        "_port_scan_loop",
+        "_usb_loop",
+        "_dlp_loop",
+        "_dns_loop",
+    ):
         idle = AgentApp(fast_config(), client=FakeClient())
         thread = threading.Thread(target=getattr(idle, name))
         thread.start()

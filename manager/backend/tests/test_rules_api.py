@@ -85,9 +85,14 @@ def test_default_rules_are_seeded_and_listed(client: TestClient, admin_headers: 
     resp = client.get(RULES, headers=admin_headers)
     assert resp.status_code == 200
     data = resp.json()
-    assert data["total"] == len(data["items"]) == 7
+    assert data["total"] == len(data["items"]) == 10
     ids = [item["id"] for item in data["items"]]
-    assert ids[0] in {"sensitive-file-change", "honeypot-touch", "panel-access-attempt"}
+    assert ids[0] in {
+        "sensitive-file-change",
+        "honeypot-touch",
+        "panel-access-attempt",
+        "dlp-violation",
+    }
     assert "port-scan" in ids
     assert all(item["is_builtin"] for item in data["items"])
     port_scan = next(item for item in data["items"] if item["id"] == "port-scan")
@@ -258,7 +263,7 @@ def test_export_rules_yaml_and_json(client: TestClient, admin_headers: dict[str,
     assert json_resp.status_code == 200
     parsed = json.loads(json_resp.json()["content"])
     assert parsed["version"] == 1
-    assert len(parsed["rules"]) == 7
+    assert len(parsed["rules"]) == 10
     assert (
         client.get(f"{RULES}/export", params={"format": "xml"}, headers=admin_headers).status_code
         == 422
@@ -285,7 +290,7 @@ rules:
     data = resp.json()
     assert data["imported"] == 1
     assert "imported-rule" in {rule["id"] for rule in data["rules"]}
-    assert len(data["rules"]) == 8
+    assert len(data["rules"]) == 11
 
     # Upsert updates existing rule without replacing others.
     updated_doc = json.dumps(
@@ -306,7 +311,7 @@ rules:
     )
     assert resp.status_code == 200
     rules = {rule["id"]: rule for rule in resp.json()["rules"]}
-    assert len(rules) == 8
+    assert len(rules) == 11
     assert rules["imported-rule"]["name"] == "Updated"
     assert rules["imported-rule"]["severity"] == "high"
 
@@ -339,7 +344,7 @@ def test_reset_restores_defaults(client: TestClient, admin_headers: dict[str, st
     resp = client.post(f"{RULES}/reset", headers=admin_headers)
     assert resp.status_code == 200
     rules = resp.json()["rules"]
-    assert len(rules) == 7
+    assert len(rules) == 10
     assert all(rule["is_builtin"] for rule in rules)
     assert all(rule["enabled"] for rule in rules)
     assert "custom-test-rule" not in {rule["id"] for rule in rules}

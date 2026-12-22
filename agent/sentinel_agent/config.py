@@ -71,6 +71,22 @@ ENV_OVERRIDES: dict[str, str] = {
     "SENTINEL_ALLOW_NETWORK_ISOLATION": "allow_network_isolation",
     "SENTINEL_DRY_RUN_ACTIONS": "dry_run_actions",
     "SENTINEL_ISOLATION_MAX_SEC": "isolation_max_sec",
+    "SENTINEL_USB_CONTROL_ENABLED": "usb_control_enabled",
+    "SENTINEL_USB_POLL_INTERVAL_SEC": "usb_poll_interval_sec",
+    "SENTINEL_DLP_ENABLED": "dlp_enabled",
+    "SENTINEL_DLP_INTERVAL_SEC": "dlp_interval_sec",
+    "SENTINEL_DLP_PATHS": "dlp_paths",
+    "SENTINEL_DLP_MAX_FILE_BYTES": "dlp_max_file_bytes",
+    "SENTINEL_DNS_MONITOR_ENABLED": "dns_monitor_enabled",
+    "SENTINEL_DNS_INTERVAL_SEC": "dns_interval_sec",
+    "SENTINEL_DNS_LOG_PATH": "dns_log_path",
+    "SENTINEL_DNS_BLOCKLIST": "dns_blocklist",
+    "SENTINEL_DNS_SUSPICIOUS_TLDS": "dns_suspicious_tlds",
+    "SENTINEL_DNS_MAX_DOMAIN_LENGTH": "dns_max_domain_length",
+    "SENTINEL_DNS_QUERY_THRESHOLD": "dns_query_threshold",
+    "SENTINEL_DNS_WINDOW_SEC": "dns_window_sec",
+    "SENTINEL_DNS_ENTROPY_THRESHOLD": "dns_entropy_threshold",
+    "SENTINEL_DNS_ANOMALY_COOLDOWN_SEC": "dns_anomaly_cooldown_sec",
 }
 
 _BOOL_FIELDS = {
@@ -81,7 +97,28 @@ _BOOL_FIELDS = {
     "remote_actions_enabled",
     "allow_network_isolation",
     "dry_run_actions",
+    "usb_control_enabled",
+    "dlp_enabled",
+    "dns_monitor_enabled",
 }
+
+_FLOAT_FIELDS = {
+    "heartbeat_interval_sec",
+    "command_poll_interval_sec",
+    "isolation_max_sec",
+    "usb_poll_interval_sec",
+    "dlp_interval_sec",
+    "dns_interval_sec",
+    "dns_window_sec",
+    "dns_entropy_threshold",
+    "dns_anomaly_cooldown_sec",
+}
+_INT_FIELDS = {
+    "dlp_max_file_bytes",
+    "dns_max_domain_length",
+    "dns_query_threshold",
+}
+_LIST_FIELDS = {"dlp_paths", "dns_blocklist", "dns_suspicious_tlds"}
 
 
 def sanitize_host_id(value: str) -> str:
@@ -142,6 +179,25 @@ class AgentConfig(BaseModel):
     dry_run_actions: bool = False
     isolation_max_sec: float = 1800.0
 
+    # Phase 5: USB/device control, DLP and DNS monitoring. Disabled by default
+    # so endpoints opt in once rollout policies are configured.
+    usb_control_enabled: bool = False
+    usb_poll_interval_sec: float = 3.0
+    dlp_enabled: bool = False
+    dlp_interval_sec: float = 10.0
+    dlp_paths: list[str] = Field(default_factory=list)
+    dlp_max_file_bytes: int = Field(default=1_048_576, ge=1, le=64 * 1024 * 1024)
+    dns_monitor_enabled: bool = False
+    dns_interval_sec: float = 5.0
+    dns_log_path: str | None = None
+    dns_blocklist: list[str] = Field(default_factory=list)
+    dns_suspicious_tlds: list[str] = Field(default_factory=lambda: ["xyz", "top", "tk", "pw"])
+    dns_max_domain_length: int = Field(default=50, ge=10, le=253)
+    dns_query_threshold: int = Field(default=20, ge=2, le=100_000)
+    dns_window_sec: float = 10.0
+    dns_entropy_threshold: float = 3.6
+    dns_anomaly_cooldown_sec: float = 300.0
+
     batch_size: int = 20
     flush_interval_sec: float = 3.0
     request_timeout_sec: float = 10.0
@@ -194,6 +250,11 @@ class AgentConfig(BaseModel):
         "port_scan_interval_sec",
         "command_poll_interval_sec",
         "isolation_max_sec",
+        "usb_poll_interval_sec",
+        "dlp_interval_sec",
+        "dns_interval_sec",
+        "dns_window_sec",
+        "dns_anomaly_cooldown_sec",
     )
     @classmethod
     def _validate_positive_interval(cls, value: float) -> float:
@@ -201,7 +262,7 @@ class AgentConfig(BaseModel):
             raise ValueError("interval values must be greater than zero")
         return value
 
-    @field_validator("quarantine_dir")
+    @field_validator("quarantine_dir", "dns_log_path")
     @classmethod
     def _normalise_quarantine_dir(cls, value: str | None) -> str | None:
         if value is None:
@@ -237,13 +298,31 @@ class AgentConfig(BaseModel):
                 ports.append(port)
         return ports
 
-    @field_validator("fim_paths", "fim_sensitive_patterns", mode="before")
+    @field_validator("fim_paths", "fim_sensitive_patterns", "dlp_paths", mode="before")
     @classmethod
     def _coerce_path_list(cls, value: Any) -> Any:
         if isinstance(value, str):
             return [item.strip() for item in value.split(",") if item.strip()]
         if isinstance(value, (list, tuple)):
             return [str(item).strip() for item in value if str(item).strip()]
+        return value
+
+    @field_validator("dns_blocklist", "dns_suspicious_tlds", mode="before")
+    @classmethod
+    def _coerce_domain_list(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            items = [item.strip().lower() for item in value.split(",") if item.strip()]
+        elif isinstance(value, (list, tuple, set)):
+            items = [str(item).strip().lower() for item in value if str(item).strip()]
+        else:
+            return value
+        return list(dict.fromkeys(items))
+
+    @field_validator("dns_entropy_threshold")
+    @classmethod
+    def _validate_entropy_threshold(cls, value: float) -> float:
+        if not 0.0 <= value <= 8.0:
+            raise ValueError("dns_entropy_threshold must be between 0 and 8")
         return value
 
     @field_validator("batch_size")
@@ -266,8 +345,12 @@ class AgentConfig(BaseModel):
 def _coerce_env_value(field_name: str, raw: str) -> Any:
     if field_name in _BOOL_FIELDS:
         return raw.strip().lower() in {"1", "true", "yes", "on"}
-    if field_name in {"heartbeat_interval_sec", "command_poll_interval_sec", "isolation_max_sec"}:
+    if field_name in _FLOAT_FIELDS:
         return float(raw)
+    if field_name in _INT_FIELDS:
+        return int(raw)
+    if field_name in _LIST_FIELDS:
+        return raw
     return raw.strip()
 
 

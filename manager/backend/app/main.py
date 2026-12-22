@@ -11,7 +11,24 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 
 from app import __version__
-from app.api import actions, agents, ai, alerts, audit, auth, events, playbooks, rules, stats
+from app.api import (
+    actions,
+    agents,
+    ai,
+    alerts,
+    audit,
+    auth,
+    compliance,
+    events,
+    mitre,
+    playbooks,
+    rbac,
+    rules,
+    stats,
+    tenants,
+    threat_intel,
+    yara,
+)
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.core.security import hash_password
@@ -27,7 +44,10 @@ from app.services.llm import build_llm_client
 from app.services.playbook_service import seed_default_playbooks
 from app.services.rule_service import seed_default_rules, sync_engine_rules
 from app.services.telegram import TelegramNotifier
+from app.services.tenant_service import seed_default_tenant
+from app.services.threat_intel_service import ThreatIntelService
 from app.services.ws_hub import ActionHub
+from app.services.yara_service import seed_default_yara_rules
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +63,7 @@ def seed_admin(settings: Settings) -> bool:
             username=settings.admin_username,
             hashed_password=hash_password(settings.admin_password),
             role="admin",
+            tenant_id=settings.default_tenant_id,
             is_active=True,
         )
         db.add(admin)
@@ -122,12 +143,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         Base.metadata.create_all(bind=engine)
+        seed_default_tenant(cfg)
         seed_admin(cfg)
         app.state.action_hub.bind_loop(asyncio.get_running_loop())
         with SessionLocal() as db:
             seed_default_rules(db)
             sync_engine_rules(db, app.state.alert_engine)
             seed_default_playbooks(db)
+            seed_default_yara_rules(db)
             db.commit()
         sweeper = asyncio.create_task(
             _offline_sweeper(cfg.sweeper_interval_sec, cfg.heartbeat_timeout_sec)
@@ -164,6 +187,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.notifier = TelegramNotifier(cfg)
     app.state.llm = build_llm_client(cfg)
     app.state.action_hub = ActionHub()
+    app.state.threat_intel = ThreatIntelService(cfg)
 
     app.add_middleware(
         CORSMiddleware,
@@ -186,6 +210,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(actions.ws_router)
     app.include_router(playbooks.router)
     app.include_router(audit.router)
+    app.include_router(threat_intel.router)
+    app.include_router(yara.router)
+    app.include_router(compliance.router)
+    app.include_router(mitre.router)
+    app.include_router(rbac.router)
+    app.include_router(tenants.router)
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:

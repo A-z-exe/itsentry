@@ -7,6 +7,62 @@ Format based on [Keep a Changelog](https://keepachangelog.com/) and [SemVer](htt
 
 ---
 
+## [1.0.0] — 2026-12-22
+
+### Added
+- **Threat Intelligence (`app/services/threat_intel_service.py`, `app/api/threat_intel.py`)**
+  - Indicator lookup with AbuseIPDB and VirusTotal sources, in-memory + DB caching (`threat_intel_cache` table), configurable TTL, `/api/v1/threat-intel/lookup` endpoint.
+  - Pydantic models for request/response, source-agnostic score aggregation.
+- **YARA Engine & Scanning (`app/engines/yara_engine.py`, `app/services/yara_service.py`, `app/api/yara.py`)**
+  - Pure-Python YARA rule parser and matcher (no `yara-python` dependency); rule CRUD via `yara_rules` table, 3 built-in rules (EICAR, suspicious PowerShell, generic malware).
+  - Scan endpoint `/api/v1/yara/scan` accepts raw content, returns matches with metadata; rules list endpoint with pagination.
+- **Compliance Reports (`app/services/compliance_service.py`, `app/api/compliance.py`)**
+  - ISO 27001 Annex A and GDPR Article 32 control catalogs with scoring algorithm.
+  - Pure-Python PDF report generation (no `reportlab` dependency) via `/api/v1/compliance/report`; summary endpoint with live metrics.
+- **MITRE ATT&CK Mapping (`app/services/mitre_service.py`, `app/api/mitre.py`)**
+  - Technique catalog (22 techniques) with tactic mapping, summary statistics, `/api/v1/mitre/catalog` and `/api/v1/mitre/summary` endpoints.
+- **RBAC & Multi-Tenancy (`app/models/rbac.py`, `app/services/rbac_service.py`, `app/services/tenant_service.py`, `app/api/rbac.py`, `app/api/tenants.py`)**
+  - 4 roles (Admin, Analyst, Auditor, Viewer) with 27 granular permissions; admin gets all, analyst read-only + AI/YARA, auditor read + audit/compliance, viewer subset.
+  - `Tenant` model with `tenant_id` FK on `User` and `Agent`; default tenant `"default"`; admin can scope via `X-Tenant-ID` header; tenant-scoped queries on agents, events, alerts, stats.
+  - API: `GET /api/v1/rbac/roles`, `GET /api/v1/rbac/permissions`, `POST/GET /api/v1/tenants`.
+- **Agent Advanced Collectors (`agent/sentinel_agent/modules/{usb_control,dlp,dns_monitor}.py`)**
+  - USB control: device enumeration, allow/block rules, event emission on insert/remove.
+  - DLP: regex/entropy-based sensitive data detection in file writes, clipboard, network; configurable patterns.
+  - DNS monitor: passive DNS query capture, suspicious domain detection (DGA, tunneling, known bad).
+  - 3 new daemon threads (11 total), all disabled by default in tests, configurable via `agent/config.example.yaml` and 15 new ENV overrides.
+- **Frontend Phase 5 Pages**
+  - 5 new standalone pages: `ThreatIntelPage`, `YaraPage`, `CompliancePage`, `MitrePage`, `AccessControlPage` (14 nav items total).
+  - `requestBlob` helper in `lib/api.ts` for PDF downloads (compliance reports).
+  - All new pages have component tests (130 vitest tests passing).
+
+### Changed
+- Backend, frontend, agent, and test versions bumped to `1.0.0`.
+- Alembic migration `0005_advanced.py` adds `tenants`, `yara_rules`, `threat_intel_cache` tables and `tenant_id` FKs.
+- `default_rules.yaml` extended with 3 new rules (USB, DLP, DNS) → 10 total rules.
+- Phase 5 routers registered in `app/main.py`; tenant scoping middleware applied to agents/events/alerts/stats endpoints.
+- Docs updated: `docs/API.md` (Phase 5 endpoints), `docs/ARCHITECTURE.md` (data model, threat-intel/yara/compliance/mitre flow), `docs/SECURITY.md` (Phase 5 considerations), `README.md`, `.env.example`, `PROGRESS.md`, `TEST_CHECKLIST.html`.
+
+### Security
+- **Multi-tenant isolation**: queries automatically scoped to requestor's tenant; admin cross-tenant access requires explicit `X-Tenant-ID` header.
+- **RBAC principle of least privilege**: 27 permissions, no implicit inheritance except admin; analyst cannot create actions/playbooks/rules.
+- **Pure-Python implementations**: YARA engine, PDF generation avoid native dependencies and supply-chain risks.
+- **Agent collectors opt-in**: USB/DLP/DNS collectors disabled by default; require explicit config and admin enablement.
+
+### Tests
+- Backend: ~372 tests, **5185 statements, 89 missed, 98% coverage**; Phase 5 modules 97–100%.
+- Agent: ~229 tests, **2047 statements, 53 missed, 97% coverage**.
+- Frontend: **20 test files, 130 tests passing** (incl. 5 new page test files); ESLint, Prettier, production build clean.
+- E2E: `scripts/e2e_advanced.py` passes (threat-intel, yara, compliance PDF, mitre, rbac, tenants, multi-tenant scoping).
+- Alembic: `upgrade head` / `downgrade base` verified on fresh SQLite; tables include `tenants`, `yara_rules`, `threat_intel_cache`.
+
+### Known limitations
+- Docker CLI unavailable; Compose files validated via PyYAML only.
+- Real USB/DNS live sources and Windows Firewall `network_isolate` untestable in E2E (covered via injected providers in tests).
+- PowerShell console garbles Persian output — use file tools for Persian content.
+- No retention/cleanup policy for playbook runs, threat-intel cache, or audit logs yet.
+
+---
+
 ## [0.4.0-response] — 2026-12-19
 
 ### Added

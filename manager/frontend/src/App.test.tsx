@@ -52,6 +52,23 @@ describe('App routing and session lifecycle', () => {
       'href',
       '/playbooks',
     );
+    expect(within(nav).getByRole('link', { name: 'هوش تهدید' })).toHaveAttribute(
+      'href',
+      '/threat-intel',
+    );
+    expect(within(nav).getByRole('link', { name: 'YARA' })).toHaveAttribute('href', '/yara');
+    expect(within(nav).getByRole('link', { name: 'انطباق' })).toHaveAttribute(
+      'href',
+      '/compliance',
+    );
+    expect(within(nav).getByRole('link', { name: 'MITRE ATT&CK' })).toHaveAttribute(
+      'href',
+      '/mitre',
+    );
+    expect(within(nav).getByRole('link', { name: 'کنترل دسترسی' })).toHaveAttribute(
+      'href',
+      '/access',
+    );
     expect(within(nav).getByRole('link', { name: 'ممیزی' })).toHaveAttribute('href', '/audit');
     expect(within(nav).getByRole('link', { name: 'دستیار هوش مصنوعی' })).toHaveAttribute(
       'href',

@@ -2,6 +2,7 @@ export interface User {
   id: number;
   username: string;
   role: string;
+  tenant_id?: string;
   is_active?: boolean;
 }
 
@@ -457,4 +458,253 @@ export interface AuditListResponse {
   total: number;
   limit: number;
   offset: number;
+}
+
+export type ThreatVerdict = 'malicious' | 'suspicious' | 'clean' | 'unknown';
+export type ThreatIntelSourceName = 'abuseipdb' | 'virustotal';
+
+export interface ThreatIntelStatus {
+  enabled: boolean;
+  configured_sources: string[];
+  available: boolean;
+  cache_ttl_sec: number;
+  cache_entries: number;
+}
+
+export interface ThreatIntelSourceResult {
+  source: string;
+  status: 'ok' | 'disabled' | 'not_applicable' | 'error';
+  verdict: ThreatVerdict;
+  score: number;
+  malicious: number;
+  total: number;
+  detail: string;
+  cached: boolean;
+}
+
+export interface ThreatIntelLookupResponse {
+  indicator: string;
+  indicator_type: string;
+  configured: boolean;
+  verdict: ThreatVerdict;
+  score: number;
+  summary: string;
+  results: ThreatIntelSourceResult[];
+  checked_at: string;
+}
+
+export interface ThreatIntelCacheEntry {
+  indicator: string;
+  source: string;
+  indicator_type: string;
+  verdict: string;
+  score: number;
+  malicious_count: number;
+  total_count: number;
+  checked_at: string;
+}
+
+export interface ThreatIntelCacheListResponse {
+  items: ThreatIntelCacheEntry[];
+  total: number;
+}
+
+export interface ThreatIntelLookupRequest {
+  indicator: string;
+  sources?: ThreatIntelSourceName[] | null;
+  force?: boolean;
+}
+
+export type YaraSeverity = 'low' | 'medium' | 'high' | 'critical';
+
+export interface YaraRuleItem {
+  id: string;
+  name: string;
+  description: string;
+  source: string;
+  enabled: boolean;
+  severity: string;
+  tags: string[];
+  is_builtin: boolean;
+  rule_names: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface YaraRuleListResponse {
+  items: YaraRuleItem[];
+  total: number;
+}
+
+export interface YaraRuleCreate {
+  id: string;
+  name: string;
+  description?: string;
+  source: string;
+  enabled?: boolean;
+  severity?: YaraSeverity;
+  tags?: string[];
+}
+
+export interface YaraRulePatch {
+  name?: string;
+  description?: string;
+  source?: string;
+  enabled?: boolean;
+  severity?: YaraSeverity;
+  tags?: string[];
+}
+
+export interface YaraMatch {
+  rule_id: string;
+  rule: string;
+  tags: string[];
+  severity: string;
+  meta: Record<string, unknown>;
+  matched_strings: string[];
+}
+
+export interface YaraScanResponse {
+  scanned_bytes: number;
+  rules_evaluated: number;
+  matched: YaraMatch[];
+  matches_count: number;
+}
+
+export interface YaraScanRequest {
+  content: string;
+  encoding?: 'utf-8' | 'base64';
+  rule_ids?: string[] | null;
+}
+
+export type ComplianceFrameworkId = 'iso27001' | 'gdpr';
+export type ComplianceControlStatus = 'implemented' | 'partial' | 'not_applicable';
+
+export interface ComplianceFrameworkItem {
+  id: string;
+  name: string;
+  description: string;
+  controls_count: number;
+}
+
+export interface ComplianceControl {
+  id: string;
+  title: string;
+  status: ComplianceControlStatus;
+  evidence: string;
+}
+
+export interface ComplianceMetrics {
+  agents: number;
+  events: number;
+  alerts: number;
+  open_alerts: number;
+  audit_events: number;
+  rules: number;
+  yara_rules: number;
+  users: number;
+}
+
+export interface ComplianceSummary {
+  framework: string;
+  framework_name: string;
+  organization: string;
+  generated_at: string;
+  controls: ComplianceControl[];
+  metrics: ComplianceMetrics;
+  compliance_score: number;
+}
+
+export interface ComplianceReportRequest {
+  framework: ComplianceFrameworkId;
+  since?: string | null;
+  until?: string | null;
+}
+
+export interface MitreTechnique {
+  id: string;
+  name: string;
+  tactic: string;
+  description: string;
+}
+
+export interface MitreTechniqueStat extends MitreTechnique {
+  count: number;
+}
+
+export interface MitreMapping {
+  key: string;
+  techniques: MitreTechnique[];
+}
+
+export interface MitreSummary {
+  total_alerts: number;
+  mapped_alerts: number;
+  coverage_percent: number;
+  tactics: Record<string, number>;
+  techniques: MitreTechniqueStat[];
+  catalog: MitreMapping[];
+}
+
+export type RoleName = 'admin' | 'analyst' | 'auditor' | 'viewer';
+
+export interface RoleInfo {
+  role: string;
+  description: string;
+  permissions: string[];
+}
+
+export interface RbacMatrix {
+  roles: RoleInfo[];
+  permissions: string[];
+  current_role: string;
+  current_permissions: string[];
+}
+
+export interface UserListResponse {
+  items: User[];
+  total: number;
+}
+
+export interface UserCreateRequest {
+  username: string;
+  password: string;
+  role: RoleName;
+  tenant_id?: string;
+  is_active?: boolean;
+}
+
+export interface UserPatchRequest {
+  role?: RoleName;
+  password?: string;
+  tenant_id?: string;
+  is_active?: boolean;
+}
+
+export interface TenantItem {
+  id: string;
+  name: string;
+  description: string;
+  is_active: boolean;
+  created_at: string;
+  agents_count: number;
+  users_count: number;
+}
+
+export interface TenantListResponse {
+  items: TenantItem[];
+  total: number;
+}
+
+export interface TenantCreateRequest {
+  id: string;
+  name: string;
+  description?: string;
+  is_active?: boolean;
+}
+
+export interface TenantPatchRequest {
+  name?: string;
+  description?: string;
+  is_active?: boolean;
 }

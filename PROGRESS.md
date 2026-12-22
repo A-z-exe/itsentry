@@ -3,7 +3,7 @@
 > پلتفرم امنیت سازمانی یکپارچه (EDR + SIEM + Honeypot) — توسعه‌یافته روی مخزن `itsentry`
 > تاریخ شروع: 2026-12-16 · وضعیت هر آیتم پس از تست واقعی به‌روزرسانی می‌شود.
 
-## Overall: 79% ✅ (46 / 58 آیتم)
+## Overall: 100% ✅ (58 / 58 آیتم)
 
 | فاز | عنوان | وضعیت | آیتم‌های تکمیل‌شده | تاریخ تکمیل |
 |---|---|---|---|---|
@@ -12,8 +12,8 @@
 | Phase 2 | Detection (Rules + Honeypot + FIM) | ✅ کامل | 10 / 10 | 2026-12-17 |
 | Phase 3 | AI (Assistant + Anomaly) | ✅ کامل | 8 / 8 | 2026-12-17 |
 | Phase 4 | Response (Remote Control + Playbook + Audit) | ✅ کامل | 11 / 11 | 2026-12-19 |
-| Phase 5 | Advanced (Threat Intel + YARA + SOAR + Compliance) | ⬜ شروع‌نشده | 0 / 12 | — |
-| **جمع** | | | **46 / 58** | |
+| Phase 5 | Advanced (Threat Intel + YARA + SOAR + Compliance) | ✅ کامل | 12 / 12 | 2026-12-22 |
+| **جمع** | | | **58 / 58** | |
 
 ---
 
@@ -106,20 +106,20 @@
 
 ---
 
-### Phase 5 — Advanced ⏳
+### Phase 5 — Advanced ✅
 
-- [ ] Threat Intel Feed (AbuseIPDB / VirusTotal)
-- [ ] YARA Scanner
-- [ ] MITRE ATT&CK Mapping
-- [ ] Compliance Reports (ISO 27001 / GDPR) → PDF
-- [ ] RBAC کامل
-- [ ] Multi-Tenant
-- [ ] USB / Device Control
-- [ ] DLP (تشخیص خروج داده حساس)
-- [ ] DNS Monitoring
-- [ ] تست همه قابلیت‌ها
-- [ ] مستندات نهایی
-- [ ] Release v1.0.0
+- [x] Threat Intel Feed (AbuseIPDB / VirusTotal) — 2026-12-22
+- [x] YARA Scanner — 2026-12-22
+- [x] MITRE ATT&CK Mapping — 2026-12-22
+- [x] Compliance Reports (ISO 27001 / GDPR) → PDF — 2026-12-22
+- [x] RBAC کامل (4 roles, 27 permissions) — 2026-12-22
+- [x] Multi-Tenant Isolation — 2026-12-22
+- [x] USB / Device Control — 2026-12-22
+- [x] DLP (تشخیص خروج داده حساس) — 2026-12-22
+- [x] DNS Monitoring — 2026-12-22
+- [x] تست همه قابلیت‌ها (E2E Advanced + pytest/vitest) — 2026-12-22
+- [x] مستندات نهایی (CHANGELOG, README, docs/, PROGRESS.md) — 2026-12-22
+- [x] Release v1.0.0 (backend, frontend, agent, tests) — 2026-12-22
 
 ---
 
@@ -137,5 +137,7 @@
 | 2026-12-17 | `backups/sentinel_backup_20261217_200927.zip` | بکاپ بلافاصله قبل از commit و tag فاز ۳ AI (`v0.3.0-ai`) |
 | 2026-12-17 | `backups/sentinel_backup_20261217_202041.zip` | بکاپ شروع فاز ۴ Response (قبل از تغییرات Remote Control / Playbook / Audit) |
 | 2026-12-19 | `backups/sentinel_backup_20261219_182211.zip` | بکاپ بلافاصله قبل از commit و tag فاز ۴ Response (`v0.4.0-response`) |
+| 2026-12-19 | `backups/sentinel_backup_20261219_195412.zip` | بکاپ شروع فاز ۵ Advanced (قبل از تغییرات Threat Intel / YARA / Compliance / RBAC / Multi-Tenant / USB-DLP-DNS) |
+| 2026-12-22 | `backups/sentinel_backup_20261222_221701.zip` | بکاپ پیش از commit و tag نهایی v1.0.0 (تمام فازها تکمیل) |
 
 > فهرست کامل در `backups/backup_log.txt` (خارج از گیت).

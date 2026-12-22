@@ -7,9 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, get_tenant_id, require_admin
 from app.core.utils import normalize_utc, utcnow
 from app.db.session import get_db
+from app.models.agent import Agent
 from app.models.alert import Alert
 from app.models.user import User
 from app.schemas import AlertAckResponse, AlertListResponse, AlertOut
@@ -24,6 +25,7 @@ Severity = Literal["critical", "high", "medium", "low", "warning"]
 def list_alerts(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    tenant_id: Annotated[str, Depends(get_tenant_id)],
     severity: Annotated[Severity | None, Query()] = None,
     category: Annotated[str | None, Query(max_length=64)] = None,
     host_id: Annotated[str | None, Query(max_length=64)] = None,
@@ -34,7 +36,7 @@ def list_alerts(
 ) -> AlertListResponse:
     """List alerts (newest first) with severity/category/host/ack filters."""
     del user
-    filters = []
+    filters = [Agent.tenant_id == tenant_id]
     if severity is not None:
         filters.append(Alert.severity == severity)
     if category:
@@ -46,10 +48,19 @@ def list_alerts(
     if since is not None:
         filters.append(Alert.ts >= normalize_utc(since))
 
-    total = db.scalar(select(func.count()).select_from(Alert).where(*filters)) or 0
+    total = (
+        db.scalar(
+            select(func.count())
+            .select_from(Alert)
+            .join(Agent, Alert.host_id == Agent.id)
+            .where(*filters)
+        )
+        or 0
+    )
     rows = list(
         db.scalars(
             select(Alert)
+            .join(Agent, Alert.host_id == Agent.id)
             .where(*filters)
             .order_by(Alert.ts.desc(), Alert.id.desc())
             .limit(limit)
@@ -70,9 +81,14 @@ def acknowledge_alert(
     request: Request,
     user: Annotated[User, Depends(require_admin)],
     db: Annotated[Session, Depends(get_db)],
+    tenant_id: Annotated[str, Depends(get_tenant_id)],
 ) -> AlertAckResponse:
     """Acknowledge an alert (idempotent)."""
-    alert = db.get(Alert, alert_id)
+    alert = db.scalar(
+        select(Alert)
+        .join(Agent, Alert.host_id == Agent.id)
+        .where(Alert.id == alert_id, Agent.tenant_id == tenant_id)
+    )
     if alert is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="هشدار پیدا نشد")
     if not alert.acknowledged:

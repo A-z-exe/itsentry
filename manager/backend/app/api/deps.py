@@ -8,12 +8,15 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
+from app.core.rbac import has_permission
 from app.core.security import TokenError, decode_token
 from app.db.session import get_db
 from app.engines.alert_engine import AlertEngine
+from app.models.tenant import Tenant
 from app.models.user import User
 from app.services.llm import LLMClient
 from app.services.telegram import TelegramNotifier
+from app.services.threat_intel_service import ThreatIntelService
 from app.services.ws_hub import ActionHub
 
 _UNAUTHORIZED_HEADERS = {"WWW-Authenticate": "Bearer"}
@@ -130,3 +133,74 @@ def require_admin(user: Annotated[User, Depends(get_current_user)]) -> User:
             detail="این عملیات فقط برای مدیران مجاز است",
         )
     return user
+
+
+def require_permission(permission: str):  # type: ignore[no-untyped-def]
+    """Return a dependency enforcing a named RBAC permission."""
+
+    def dependency(user: Annotated[User, Depends(get_current_user)]) -> User:
+        if not has_permission(user.role, permission):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"دسترسی لازم ({permission}) برای این نقش وجود ندارد",
+            )
+        return user
+
+    return dependency
+
+
+def _active_tenant_or_404(db: Session, tenant_id: str) -> Tenant:
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None or not tenant.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="مستأجر درخواست‌شده یافت نشد یا غیرفعال است",
+        )
+    return tenant
+
+
+def get_tenant_id(
+    request: Request,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> str:
+    """Resolve the effective tenant for a dashboard request.
+
+    Regular users are pinned to their own tenant; administrators may select
+    another active tenant via ``X-Tenant-ID`` (or ``?tenant_id=``).
+    """
+    own = user.tenant_id or settings.default_tenant_id
+    if not settings.multi_tenant_enabled:
+        return own
+    requested = (
+        request.headers.get("x-tenant-id") or request.query_params.get("tenant_id") or ""
+    ).strip()
+    if not requested or requested == own:
+        return own
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="دسترسی به داده‌های مستأجر دیگر مجاز نیست",
+        )
+    _active_tenant_or_404(db, requested)
+    return requested
+
+
+def get_registration_tenant_id(
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> str:
+    """Resolve the tenant for a new agent registration (defaults to ``default``)."""
+    if not settings.multi_tenant_enabled:
+        return settings.default_tenant_id
+    requested = (request.headers.get("x-tenant-id") or "").strip()
+    if not requested:
+        return settings.default_tenant_id
+    return _active_tenant_or_404(db, requested).id
+
+
+def get_threat_intel_service(request: Request) -> ThreatIntelService:
+    """Return the app-scoped threat-intelligence service."""
+    return request.app.state.threat_intel

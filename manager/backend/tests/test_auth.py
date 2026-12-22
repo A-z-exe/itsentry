@@ -17,7 +17,7 @@ def test_health_is_public_and_reports_dependencies(client: TestClient):
     assert body["status"] == "ok"
     assert body["database"] == "ok"
     assert body["telegram"] == "disabled"
-    assert body["version"] == "0.4.0"
+    assert body["version"] == "1.0.0"
 
 
 def test_login_returns_jwt_and_user(client: TestClient):
@@ -34,6 +34,7 @@ def test_login_returns_jwt_and_user(client: TestClient):
         "username": "admin",
         "role": "admin",
         "is_active": True,
+        "tenant_id": "default",
     }
     assert body["access_token"].count(".") == 2
 

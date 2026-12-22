@@ -14,10 +14,16 @@ import type {
   AuditListResponse,
   ChatMessage,
   ChatResponse,
+  ComplianceFrameworkId,
+  ComplianceFrameworkItem,
+  ComplianceReportRequest,
+  ComplianceSummary,
   DailyReport,
   EventListResponse,
   IncidentSummary,
   LoginResponse,
+  MitreMapping,
+  MitreSummary,
   PlaybookExportResponse,
   PlaybookImportResponse,
   PlaybookItem,
@@ -26,6 +32,7 @@ import type {
   PlaybookResetResponse,
   PlaybookRunListResponse,
   PlaybookRunResponse,
+  RbacMatrix,
   RuleDefinition,
   RuleExportResponse,
   RuleImportResponse,
@@ -34,7 +41,24 @@ import type {
   RulePatch,
   RuleResetResponse,
   StatsOverview,
+  TenantCreateRequest,
+  TenantItem,
+  TenantListResponse,
+  TenantPatchRequest,
+  ThreatIntelCacheListResponse,
+  ThreatIntelLookupRequest,
+  ThreatIntelLookupResponse,
+  ThreatIntelStatus,
   User,
+  UserCreateRequest,
+  UserListResponse,
+  UserPatchRequest,
+  YaraRuleCreate,
+  YaraRuleItem,
+  YaraRuleListResponse,
+  YaraRulePatch,
+  YaraScanRequest,
+  YaraScanResponse,
 } from '../types';
 
 export const API_BASE = '/api/v1';
@@ -123,6 +147,32 @@ export interface AuditQuery {
   outcome?: string;
   since?: string;
   until?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface YaraRuleQuery {
+  enabled?: boolean;
+  severity?: string;
+}
+
+export interface ThreatIntelCacheQuery {
+  limit?: number;
+  offset?: number;
+}
+
+export interface ComplianceQuery {
+  framework?: ComplianceFrameworkId;
+  since?: string;
+  until?: string;
+}
+
+export interface UserQuery {
+  tenant_id?: string;
+  role?: string;
+}
+
+export interface TenantQuery {
   limit?: number;
   offset?: number;
 }
@@ -248,6 +298,41 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   if (response.status === 204) return undefined as T;
   try {
     return (await response.json()) as T;
+  } catch {
+    throw new ApiError('پاسخ نامعتبر از سرور دریافت شد', response.status);
+  }
+}
+
+async function requestBlob(path: string, body: unknown): Promise<Blob> {
+  const headers: Record<string, string> = {
+    Accept: 'application/pdf',
+    'Content-Type': 'application/json',
+  };
+  const token = getStoredToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError('اتصال به سرور برقرار نشد', 0);
+  }
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearSession();
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+    }
+    const detail = await extractErrorDetail(response);
+    throw new ApiError(detail ?? `درخواست ناموفق بود (کد ${response.status})`, response.status);
+  }
+
+  try {
+    return await response.blob();
   } catch {
     throw new ApiError('پاسخ نامعتبر از سرور دریافت شد', response.status);
   }
@@ -419,5 +504,95 @@ export const api = {
   },
   listAudit(params: AuditQuery = {}): Promise<AuditListResponse> {
     return request<AuditListResponse>(`/audit${buildQuery({ ...params })}`);
+  },
+  threatIntelStatus(): Promise<ThreatIntelStatus> {
+    return request<ThreatIntelStatus>('/threat-intel/status');
+  },
+  lookupThreatIntel(body: ThreatIntelLookupRequest): Promise<ThreatIntelLookupResponse> {
+    return request<ThreatIntelLookupResponse>('/threat-intel/lookup', { method: 'POST', body });
+  },
+  listThreatIntelCache(params: ThreatIntelCacheQuery = {}): Promise<ThreatIntelCacheListResponse> {
+    return request<ThreatIntelCacheListResponse>(`/threat-intel/cache${buildQuery({ ...params })}`);
+  },
+  clearThreatIntelCache(): Promise<{ deleted: number }> {
+    return request<{ deleted: number }>('/threat-intel/cache', { method: 'DELETE' });
+  },
+  listYaraRules(params: YaraRuleQuery = {}): Promise<YaraRuleListResponse> {
+    return request<YaraRuleListResponse>(`/yara/rules${buildQuery({ ...params })}`);
+  },
+  getYaraRule(ruleId: string): Promise<YaraRuleItem> {
+    return request<YaraRuleItem>(`/yara/rules/${encodeURIComponent(ruleId)}`);
+  },
+  createYaraRule(body: YaraRuleCreate): Promise<YaraRuleItem> {
+    return request<YaraRuleItem>('/yara/rules', { method: 'POST', body });
+  },
+  updateYaraRule(ruleId: string, body: YaraRuleCreate): Promise<YaraRuleItem> {
+    return request<YaraRuleItem>(`/yara/rules/${encodeURIComponent(ruleId)}`, {
+      method: 'PUT',
+      body,
+    });
+  },
+  patchYaraRule(ruleId: string, patch: YaraRulePatch): Promise<YaraRuleItem> {
+    return request<YaraRuleItem>(`/yara/rules/${encodeURIComponent(ruleId)}`, {
+      method: 'PATCH',
+      body: patch,
+    });
+  },
+  deleteYaraRule(ruleId: string): Promise<void> {
+    return request<void>(`/yara/rules/${encodeURIComponent(ruleId)}`, { method: 'DELETE' });
+  },
+  scanYara(body: YaraScanRequest): Promise<YaraScanResponse> {
+    return request<YaraScanResponse>('/yara/scan', { method: 'POST', body });
+  },
+  listComplianceFrameworks(): Promise<ComplianceFrameworkItem[]> {
+    return request<ComplianceFrameworkItem[]>('/compliance/frameworks');
+  },
+  complianceSummary(params: ComplianceQuery = {}): Promise<ComplianceSummary> {
+    return request<ComplianceSummary>(`/compliance/summary${buildQuery({ ...params })}`);
+  },
+  downloadComplianceReport(body: ComplianceReportRequest): Promise<Blob> {
+    return requestBlob('/compliance/report', body);
+  },
+  mitreSummary(): Promise<MitreSummary> {
+    return request<MitreSummary>('/mitre/summary');
+  },
+  mitreCatalog(): Promise<MitreMapping[]> {
+    return request<MitreMapping[]>('/mitre/catalog');
+  },
+  listRoles(): Promise<RbacMatrix['roles']> {
+    return request<RbacMatrix['roles']>('/rbac/roles');
+  },
+  rbacMatrix(): Promise<RbacMatrix> {
+    return request<RbacMatrix>('/rbac/permissions');
+  },
+  listUsers(params: UserQuery = {}): Promise<UserListResponse> {
+    return request<UserListResponse>(`/rbac/users${buildQuery({ ...params })}`);
+  },
+  createUser(body: UserCreateRequest): Promise<User> {
+    return request<User>('/rbac/users', { method: 'POST', body });
+  },
+  patchUser(userId: number, patch: UserPatchRequest): Promise<User> {
+    return request<User>(`/rbac/users/${userId}`, { method: 'PATCH', body: patch });
+  },
+  deleteUser(userId: number): Promise<void> {
+    return request<void>(`/rbac/users/${userId}`, { method: 'DELETE' });
+  },
+  listTenants(params: TenantQuery = {}): Promise<TenantListResponse> {
+    return request<TenantListResponse>(`/tenants${buildQuery({ ...params })}`);
+  },
+  getTenant(tenantId: string): Promise<TenantItem> {
+    return request<TenantItem>(`/tenants/${encodeURIComponent(tenantId)}`);
+  },
+  createTenant(body: TenantCreateRequest): Promise<TenantItem> {
+    return request<TenantItem>('/tenants', { method: 'POST', body });
+  },
+  patchTenant(tenantId: string, patch: TenantPatchRequest): Promise<TenantItem> {
+    return request<TenantItem>(`/tenants/${encodeURIComponent(tenantId)}`, {
+      method: 'PATCH',
+      body: patch,
+    });
+  },
+  deleteTenant(tenantId: string): Promise<void> {
+    return request<void>(`/tenants/${encodeURIComponent(tenantId)}`, { method: 'DELETE' });
   },
 };

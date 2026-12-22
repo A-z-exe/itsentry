@@ -266,3 +266,88 @@ def test_phase4_env_overrides_and_defaults() -> None:
 def test_phase4_intervals_must_be_positive(field: str) -> None:
     with pytest.raises(ValidationError):
         AgentConfig(api_key="k", **{field: 0})
+
+
+def test_phase5_defaults_are_opt_in() -> None:
+    config = AgentConfig(api_key="k")
+    assert config.usb_control_enabled is False
+    assert config.usb_poll_interval_sec == 3.0
+    assert config.dlp_enabled is False
+    assert config.dlp_interval_sec == 10.0
+    assert config.dlp_paths == []
+    assert config.dlp_max_file_bytes == 1_048_576
+    assert config.dns_monitor_enabled is False
+    assert config.dns_interval_sec == 5.0
+    assert config.dns_log_path is None
+    assert config.dns_blocklist == []
+    assert config.dns_suspicious_tlds == ["xyz", "top", "tk", "pw"]
+    assert config.dns_max_domain_length == 50
+    assert config.dns_query_threshold == 20
+    assert config.dns_window_sec == 10.0
+    assert config.dns_entropy_threshold == 3.6
+    assert config.dns_anomaly_cooldown_sec == 300.0
+
+
+def test_phase5_env_overrides_and_list_coercion() -> None:
+    config = load_config(
+        env={
+            "SENTINEL_USB_CONTROL_ENABLED": "yes",
+            "SENTINEL_USB_POLL_INTERVAL_SEC": "1.5",
+            "SENTINEL_DLP_ENABLED": "on",
+            "SENTINEL_DLP_INTERVAL_SEC": "4",
+            "SENTINEL_DLP_PATHS": " C:/docs , , D:/share ",
+            "SENTINEL_DLP_MAX_FILE_BYTES": "2048",
+            "SENTINEL_DNS_MONITOR_ENABLED": "1",
+            "SENTINEL_DNS_INTERVAL_SEC": "2.5",
+            "SENTINEL_DNS_LOG_PATH": "  /var/log/dns.log  ",
+            "SENTINEL_DNS_BLOCKLIST": "Bad.Example, bad.example, evil.test",
+            "SENTINEL_DNS_SUSPICIOUS_TLDS": "XYZ, top",
+            "SENTINEL_DNS_MAX_DOMAIN_LENGTH": "60",
+            "SENTINEL_DNS_QUERY_THRESHOLD": "5",
+            "SENTINEL_DNS_WINDOW_SEC": "3",
+            "SENTINEL_DNS_ENTROPY_THRESHOLD": "4.2",
+            "SENTINEL_DNS_ANOMALY_COOLDOWN_SEC": "30",
+        }
+    )
+    assert config.usb_control_enabled is True
+    assert config.usb_poll_interval_sec == 1.5
+    assert config.dlp_enabled is True
+    assert config.dlp_interval_sec == 4.0
+    assert config.dlp_paths == ["C:/docs", "D:/share"]
+    assert config.dlp_max_file_bytes == 2048
+    assert config.dns_monitor_enabled is True
+    assert config.dns_interval_sec == 2.5
+    assert config.dns_log_path == "/var/log/dns.log"
+    assert config.dns_blocklist == ["bad.example", "evil.test"]
+    assert config.dns_suspicious_tlds == ["xyz", "top"]
+    assert config.dns_max_domain_length == 60
+    assert config.dns_query_threshold == 5
+    assert config.dns_window_sec == 3.0
+    assert config.dns_entropy_threshold == 4.2
+    assert config.dns_anomaly_cooldown_sec == 30.0
+
+    blank = load_config(env={"SENTINEL_DNS_LOG_PATH": "   "})
+    assert blank.dns_log_path is None
+    from_tuple = AgentConfig(api_key="k", dlp_paths=("a", " b ", ""))
+    assert from_tuple.dlp_paths == ["a", "b"]
+    from_set = AgentConfig(api_key="k", dns_blocklist={"A.test", "a.test"})
+    assert from_set.dns_blocklist == ["a.test"]
+    from_list = AgentConfig(api_key="k", dns_suspicious_tlds=["TOP", " ", "xyz"])
+    assert from_list.dns_suspicious_tlds == ["top", "xyz"]
+
+
+@pytest.mark.parametrize("field", ["usb_poll_interval_sec", "dlp_interval_sec", "dns_interval_sec"])
+def test_phase5_intervals_must_be_positive(field: str) -> None:
+    with pytest.raises(ValidationError):
+        AgentConfig(api_key="k", **{field: 0})
+
+
+def test_phase5_numeric_bounds() -> None:
+    with pytest.raises(ValidationError):
+        AgentConfig(api_key="k", dns_entropy_threshold=9)
+    with pytest.raises(ValidationError):
+        AgentConfig(api_key="k", dns_max_domain_length=5)
+    with pytest.raises(ValidationError):
+        AgentConfig(api_key="k", dns_query_threshold=1)
+    with pytest.raises(ValidationError):
+        AgentConfig(api_key="k", dlp_max_file_bytes=0)

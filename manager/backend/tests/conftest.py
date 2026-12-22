@@ -41,6 +41,15 @@ os.environ["SENTINEL_ACTION_CONFIRM_REQUIRED_KINDS"] = (
 os.environ["SENTINEL_PLAYBOOK_ENABLED"] = "true"
 os.environ["SENTINEL_MAX_ACTION_RESULT_BYTES"] = "2000000"
 os.environ["SENTINEL_ACTION_RESULT_EVENT_MAX_CHARS"] = "4000"
+os.environ["SENTINEL_THREAT_INTEL_ENABLED"] = "false"
+os.environ["SENTINEL_ABUSEIPDB_API_KEY"] = ""
+os.environ["SENTINEL_VIRUSTOTAL_API_KEY"] = ""
+os.environ["SENTINEL_YARA_ENABLED"] = "true"
+os.environ["SENTINEL_COMPLIANCE_ENABLED"] = "true"
+os.environ["SENTINEL_COMPLIANCE_ORG_NAME"] = "Sentinel Security"
+os.environ["SENTINEL_MULTI_TENANT_ENABLED"] = "true"
+os.environ["SENTINEL_DEFAULT_TENANT_ID"] = "default"
+os.environ["SENTINEL_DEFAULT_TENANT_NAME"] = "Default Tenant"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -57,6 +66,8 @@ from app.models.event import Event  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.services.llm import LLMClient  # noqa: E402
 from app.services.telegram import TelegramNotifier  # noqa: E402
+from app.services.tenant_service import seed_default_tenant  # noqa: E402
+from app.services.threat_intel_service import ThreatIntelService  # noqa: E402
 from app.services.ws_hub import ActionHub  # noqa: E402
 
 TEST_AGENT_KEY = "test-agent-key"
@@ -69,11 +80,13 @@ def _clean_state() -> Generator[None, None, None]:
     """Fresh schema + seeded admin + default engine/notifier for every test."""
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
+    seed_default_tenant(get_settings())
     seed_admin(get_settings())
     app.state.alert_engine.reset()
     app.state.notifier = TelegramNotifier(get_settings())
     app.state.llm = LLMClient(get_settings())
     app.state.action_hub = ActionHub()
+    app.state.threat_intel = ThreatIntelService(get_settings())
     yield
 
 

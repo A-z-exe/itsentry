@@ -1,10 +1,6 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-
-const ROLE_LABELS: Record<string, string> = {
-  admin: 'مدیر',
-  analyst: 'تحلیلگر',
-};
+import { ROLE_LABELS } from '../lib/response';
 
 const NAV_ITEMS = [
   { to: '/', label: 'داشبورد', end: true },
@@ -14,6 +10,11 @@ const NAV_ITEMS = [
   { to: '/rules', label: 'قوانین', end: false },
   { to: '/response', label: 'پاسخ', end: false },
   { to: '/playbooks', label: 'پلی‌بوک‌ها', end: false },
+  { to: '/threat-intel', label: 'هوش تهدید', end: false },
+  { to: '/yara', label: 'YARA', end: false },
+  { to: '/compliance', label: 'انطباق', end: false },
+  { to: '/mitre', label: 'MITRE ATT&CK', end: false },
+  { to: '/access', label: 'کنترل دسترسی', end: false },
   { to: '/audit', label: 'ممیزی', end: false },
   { to: '/assistant', label: 'دستیار هوش مصنوعی', end: false },
 ];

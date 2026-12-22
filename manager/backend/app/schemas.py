@@ -33,6 +33,7 @@ class UserOut(BaseModel):
     id: int
     username: str
     role: str
+    tenant_id: str = "default"
     is_active: bool
 
 
@@ -567,3 +568,283 @@ class AuditListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+# --------------------------------------------------------------- Phase 5: tenants / RBAC
+TenantId = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        pattern=r"^[a-z][a-z0-9_-]{1,63}$",
+        min_length=2,
+        max_length=64,
+    ),
+]
+RoleName = Literal["admin", "analyst", "auditor", "viewer"]
+
+
+class TenantCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: TenantId
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
+    is_active: bool = True
+
+
+class TenantPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+    is_active: bool | None = None
+
+
+class TenantOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    description: str
+    is_active: bool
+    created_at: datetime
+    agents_count: int = 0
+    users_count: int = 0
+
+
+class TenantListResponse(BaseModel):
+    items: list[TenantOut]
+    total: int
+
+
+class UserCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(pattern=r"^[A-Za-z0-9_.-]{3,64}$")
+    password: str = Field(min_length=8, max_length=128)
+    role: RoleName = "analyst"
+    tenant_id: TenantId = "default"
+    is_active: bool = True
+
+
+class UserPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: RoleName | None = None
+    password: str | None = Field(default=None, min_length=8, max_length=128)
+    tenant_id: TenantId | None = None
+    is_active: bool | None = None
+
+
+class UserListResponse(BaseModel):
+    items: list[UserOut]
+    total: int
+
+
+class RoleOut(BaseModel):
+    role: str
+    description: str
+    permissions: list[str]
+
+
+class RbacMatrixResponse(BaseModel):
+    roles: list[RoleOut]
+    permissions: list[str]
+    current_role: str
+    current_permissions: list[str]
+
+
+# --------------------------------------------------------------------------- Phase 5: threat intel
+IndicatorType = Literal["ip", "domain", "hash", "url", "unknown"]
+ThreatIntelSource = Literal["abuseipdb", "virustotal"]
+
+
+class ThreatIntelLookupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    indicator: str = Field(min_length=1, max_length=500)
+    sources: list[ThreatIntelSource] | None = Field(default=None, max_length=2)
+    force: bool = False
+
+
+class ThreatIntelSourceResult(BaseModel):
+    source: str
+    status: Literal["ok", "disabled", "not_applicable", "error"]
+    verdict: Literal["malicious", "suspicious", "clean", "unknown"] = "unknown"
+    score: float = 0.0
+    malicious: int = 0
+    total: int = 0
+    detail: str = ""
+    cached: bool = False
+
+
+class ThreatIntelLookupResponse(BaseModel):
+    indicator: str
+    indicator_type: IndicatorType
+    configured: bool
+    verdict: Literal["malicious", "suspicious", "clean", "unknown"]
+    score: float
+    summary: str
+    results: list[ThreatIntelSourceResult]
+    checked_at: datetime
+
+
+class ThreatIntelStatusResponse(BaseModel):
+    enabled: bool
+    configured_sources: list[str]
+    available: bool
+    cache_ttl_sec: int
+    cache_entries: int
+
+
+class ThreatIntelCacheOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    indicator: str
+    source: str
+    indicator_type: str
+    verdict: str
+    score: float
+    malicious_count: int
+    total_count: int
+    checked_at: datetime
+
+
+class ThreatIntelCacheListResponse(BaseModel):
+    items: list[ThreatIntelCacheOut]
+    total: int
+
+
+# --------------------------------------------------------------------------- Phase 5: YARA
+class YaraRuleCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(pattern=r"^[a-z][a-z0-9_-]{1,63}$")
+    name: str = Field(min_length=1, max_length=128)
+    description: str = Field(default="", max_length=500)
+    source: str = Field(min_length=1, max_length=100_000)
+    enabled: bool = True
+    severity: Literal["low", "medium", "high", "critical"] = "medium"
+    tags: list[str] = Field(default_factory=list, max_length=20)
+
+
+class YaraRulePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=500)
+    source: str | None = Field(default=None, min_length=1, max_length=100_000)
+    enabled: bool | None = None
+    severity: Literal["low", "medium", "high", "critical"] | None = None
+    tags: list[str] | None = Field(default=None, max_length=20)
+
+
+class YaraRuleOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    source: str
+    enabled: bool
+    severity: str
+    tags: list[str]
+    is_builtin: bool
+    rule_names: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+class YaraRuleListResponse(BaseModel):
+    items: list[YaraRuleOut]
+    total: int
+
+
+class YaraScanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(max_length=4_000_000)
+    encoding: Literal["utf-8", "base64"] = "utf-8"
+    rule_ids: list[str] | None = Field(default=None, max_length=200)
+
+
+class YaraMatchOut(BaseModel):
+    rule_id: str
+    rule: str
+    tags: list[str]
+    severity: str
+    meta: dict[str, Any]
+    matched_strings: list[str]
+
+
+class YaraScanResponse(BaseModel):
+    scanned_bytes: int
+    rules_evaluated: int
+    matched: list[YaraMatchOut]
+    matches_count: int
+
+
+# ---------------------------------------------------------- Phase 5: compliance / MITRE
+ComplianceFramework = Literal["iso27001", "gdpr"]
+
+
+class ComplianceReportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    framework: ComplianceFramework = "iso27001"
+    since: datetime | None = None
+    until: datetime | None = None
+
+
+class ComplianceControlOut(BaseModel):
+    id: str
+    title: str
+    status: Literal["implemented", "partial", "not_applicable"]
+    evidence: str
+
+
+class ComplianceMetrics(BaseModel):
+    agents: int
+    events: int
+    alerts: int
+    open_alerts: int
+    audit_events: int
+    rules: int
+    yara_rules: int
+    users: int
+
+
+class ComplianceSummaryResponse(BaseModel):
+    framework: str
+    framework_name: str
+    organization: str
+    generated_at: datetime
+    controls: list[ComplianceControlOut]
+    metrics: ComplianceMetrics
+    compliance_score: int
+
+
+class ComplianceFrameworkOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    controls_count: int
+
+
+class MitreTechniqueOut(BaseModel):
+    id: str
+    name: str
+    tactic: str
+    description: str
+
+
+class MitreMappingOut(BaseModel):
+    key: str
+    techniques: list[MitreTechniqueOut]
+
+
+class MitreSummaryResponse(BaseModel):
+    total_alerts: int
+    mapped_alerts: int
+    coverage_percent: float
+    tactics: dict[str, int]
+    techniques: list[dict[str, Any]]
+    catalog: list[MitreMappingOut]

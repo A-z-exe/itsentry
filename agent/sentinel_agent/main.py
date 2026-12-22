@@ -28,11 +28,14 @@ from sentinel_agent import __version__
 from sentinel_agent.config import AgentConfig, load_config
 from sentinel_agent.modules import (
     actions,
+    dlp,
+    dns_monitor,
     file_integrity,
     honeypot,
     network_monitor,
     port_scan,
     process_monitor,
+    usb_control,
 )
 from sentinel_agent.utils.api_client import ApiClient, ApiError
 from sentinel_agent.utils.logging import configure_logging
@@ -212,6 +215,15 @@ class AgentApp:
     def _port_scan_loop(self) -> None:
         port_scan.run(self.config, self.emit, self.stop_event, provider=self._connection_provider)
 
+    def _usb_loop(self) -> None:
+        usb_control.run(self.config, self.emit, self.stop_event)
+
+    def _dlp_loop(self) -> None:
+        dlp.run(self.config, self.emit, self.stop_event)
+
+    def _dns_loop(self) -> None:
+        dns_monitor.run(self.config, self.emit, self.stop_event)
+
     def _handle_action(self, action: dict[str, Any]) -> None:
         """Execute one remote action and report its terminal result to the Manager."""
         action_id = action.get("id")
@@ -375,6 +387,9 @@ class AgentApp:
             threading.Thread(target=self._fim_loop, name="fim", daemon=True),
             threading.Thread(target=self._honeypot_loop, name="honeypot", daemon=True),
             threading.Thread(target=self._port_scan_loop, name="port-scan", daemon=True),
+            threading.Thread(target=self._usb_loop, name="usb", daemon=True),
+            threading.Thread(target=self._dlp_loop, name="dlp", daemon=True),
+            threading.Thread(target=self._dns_loop, name="dns", daemon=True),
             threading.Thread(target=self._actions_loop, name="actions", daemon=True),
         ]
         for thread in self._threads:

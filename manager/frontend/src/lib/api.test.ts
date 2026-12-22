@@ -330,6 +330,365 @@ describe('response, playbook and audit endpoints', () => {
   });
 });
 
+describe('Phase 5 threat intel and YARA endpoints', () => {
+  it('calls threat intel status, lookup, cache list and cache clear', async () => {
+    seedAuth('tok');
+    const fetchMock = mockFetch((request) => {
+      if (request.url.pathname === '/api/v1/threat-intel/status') {
+        return {
+          body: {
+            enabled: true,
+            configured_sources: [],
+            available: false,
+            cache_ttl_sec: 60,
+            cache_entries: 0,
+          },
+        };
+      }
+      if (request.url.pathname === '/api/v1/threat-intel/cache' && request.method === 'GET') {
+        return { body: { items: [], total: 0 } };
+      }
+      if (request.url.pathname === '/api/v1/threat-intel/cache' && request.method === 'DELETE') {
+        return { body: { deleted: 4 } };
+      }
+      return {
+        body: {
+          indicator: '1.2.3.4',
+          indicator_type: 'ip',
+          configured: true,
+          verdict: 'malicious',
+          score: 90,
+          summary: 'x',
+          results: [],
+          checked_at: '2026-12-16T09:00:00Z',
+        },
+      };
+    });
+
+    await api.threatIntelStatus();
+    await api.lookupThreatIntel({ indicator: '1.2.3.4', sources: ['virustotal'], force: true });
+    await api.listThreatIntelCache({ limit: 20, offset: 5 });
+    await expect(api.clearThreatIntelCache()).resolves.toEqual({ deleted: 4 });
+
+    const [status, lookup, cache, clear] = fetchMock.calls;
+    expect(status.url.pathname).toBe('/api/v1/threat-intel/status');
+    expect(lookup.method).toBe('POST');
+    expect(lookup.url.pathname).toBe('/api/v1/threat-intel/lookup');
+    expect(lookup.body).toEqual({ indicator: '1.2.3.4', sources: ['virustotal'], force: true });
+    expect(cache.url.search).toBe('?limit=20&offset=5');
+    expect(cache.headers.get('Authorization')).toBe('Bearer tok');
+    expect(clear.method).toBe('DELETE');
+    expect(clear.url.pathname).toBe('/api/v1/threat-intel/cache');
+  });
+
+  it('builds threat intel cache query without undefined values', async () => {
+    seedAuth('tok');
+    const fetchMock = mockFetch(() => ({ body: { items: [], total: 0 } }));
+    await api.listThreatIntelCache({ limit: 10 });
+    await api.listThreatIntelCache();
+    expect(fetchMock.calls[0].url.search).toBe('?limit=10');
+    expect(fetchMock.calls[1].url.search).toBe('');
+  });
+
+  it('calls every YARA rule and scan endpoint with encoded ids and bodies', async () => {
+    seedAuth('tok');
+    const fetchMock = mockFetch((request) => {
+      if (request.method === 'DELETE') return { status: 204 };
+      if (request.url.pathname === '/api/v1/yara/rules' && request.method === 'GET') {
+        return { body: { items: [], total: 0 } };
+      }
+      if (request.url.pathname === '/api/v1/yara/scan') {
+        return { body: { scanned_bytes: 3, rules_evaluated: 1, matched: [], matches_count: 0 } };
+      }
+      return {
+        body: {
+          id: 'rule_one',
+          name: 'r',
+          description: '',
+          source: 'x',
+          enabled: true,
+          severity: 'medium',
+          tags: [],
+          is_builtin: false,
+          rule_names: ['r'],
+          created_at: 't',
+          updated_at: 't',
+        },
+      };
+    });
+    const createBody = { id: 'rule_one', name: 'r', source: 'rule r { condition: true }' };
+
+    await api.listYaraRules({ enabled: false, severity: 'high' });
+    await api.getYaraRule('rule/one');
+    await api.createYaraRule(createBody);
+    await api.updateYaraRule('rule_one', createBody);
+    await api.patchYaraRule('rule_one', { enabled: false, severity: 'critical' });
+    await expect(api.deleteYaraRule('rule_one')).resolves.toBeUndefined();
+    await api.scanYara({ content: 'abc', encoding: 'utf-8', rule_ids: ['rule_one'] });
+
+    const [list, get, create, update, patch, del, scan] = fetchMock.calls;
+    expect(list.url.search).toBe('?enabled=false&severity=high');
+    expect(get.url.pathname).toBe('/api/v1/yara/rules/rule%2Fone');
+    expect(create.method).toBe('POST');
+    expect(create.body).toEqual(createBody);
+    expect(update.method).toBe('PUT');
+    expect(update.url.pathname).toBe('/api/v1/yara/rules/rule_one');
+    expect(update.body).toEqual(createBody);
+    expect(patch.method).toBe('PATCH');
+    expect(patch.body).toEqual({ enabled: false, severity: 'critical' });
+    expect(del.method).toBe('DELETE');
+    expect(del.url.pathname).toBe('/api/v1/yara/rules/rule_one');
+    expect(scan.method).toBe('POST');
+    expect(scan.body).toEqual({ content: 'abc', encoding: 'utf-8', rule_ids: ['rule_one'] });
+  });
+});
+
+describe('Phase 5 compliance, MITRE, RBAC and tenant endpoints', () => {
+  it('calls compliance frameworks, summary and PDF report endpoints', async () => {
+    seedAuth('tok');
+    const fetchMock = mockFetch((request) => {
+      if (request.url.pathname === '/api/v1/compliance/frameworks') {
+        return { body: [{ id: 'gdpr', name: 'GDPR', description: 'x', controls_count: 8 }] };
+      }
+      if (request.url.pathname === '/api/v1/compliance/summary') {
+        return {
+          body: {
+            framework: 'gdpr',
+            framework_name: 'GDPR',
+            organization: 'Org',
+            generated_at: '2026-12-16T09:00:00Z',
+            controls: [],
+            metrics: {
+              agents: 0,
+              events: 0,
+              alerts: 0,
+              open_alerts: 0,
+              audit_events: 0,
+              rules: 0,
+              yara_rules: 0,
+              users: 1,
+            },
+            compliance_score: 50,
+          },
+        };
+      }
+      return { rawBody: '%PDF-1.4 payload', contentType: 'application/pdf' };
+    });
+
+    const frameworks = await api.listComplianceFrameworks();
+    expect(frameworks).toHaveLength(1);
+    await api.complianceSummary({ framework: 'gdpr', since: '2026-12-01', until: '2026-12-16' });
+    const blob = await api.downloadComplianceReport({ framework: 'gdpr' });
+
+    const [list, summary, report] = fetchMock.calls;
+    expect(list.url.pathname).toBe('/api/v1/compliance/frameworks');
+    expect(summary.url.search).toBe('?framework=gdpr&since=2026-12-01&until=2026-12-16');
+    expect(report.method).toBe('POST');
+    expect(report.url.pathname).toBe('/api/v1/compliance/report');
+    expect(report.headers.get('Accept')).toBe('application/pdf');
+    expect(report.headers.get('Content-Type')).toBe('application/json');
+    expect(report.headers.get('Authorization')).toBe('Bearer tok');
+    expect(report.body).toEqual({ framework: 'gdpr' });
+    expect(blob).toBeInstanceOf(Blob);
+    expect(blob.size).toBe('%PDF-1.4 payload'.length);
+    expect(blob.type).toBe('application/pdf');
+  });
+
+  it('sends compliance summary and report without auth header or optional filters when logged out', async () => {
+    const fetchMock = mockFetch(() => ({ rawBody: 'pdf', contentType: 'application/pdf' }));
+    await api.downloadComplianceReport({ framework: 'iso27001', since: null });
+    expect(fetchMock.calls[0].headers.get('Authorization')).toBeNull();
+    expect(fetchMock.calls[0].body).toEqual({ framework: 'iso27001', since: null });
+  });
+
+  it('clears the session and surfaces detail when a PDF request returns 401', async () => {
+    seedAuth('tok');
+    mockFetch(() => ({ status: 401, body: { detail: 'توکن منقضی شده است' } }));
+    const listener = vi.fn();
+    window.addEventListener(UNAUTHORIZED_EVENT, listener);
+    await expect(api.downloadComplianceReport({ framework: 'gdpr' })).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 401,
+      message: 'توکن منقضی شده است',
+    });
+    expect(getStoredToken()).toBeNull();
+    expect(listener).toHaveBeenCalledTimes(1);
+    window.removeEventListener(UNAUTHORIZED_EVENT, listener);
+  });
+
+  it('handles PDF error fallbacks, network failures and unreadable blobs', async () => {
+    seedAuth('tok');
+    mockFetch((request) => {
+      if (
+        request.url.pathname.endsWith('/compliance/report') &&
+        request.headers.get('X-Test') === null
+      ) {
+        return { status: 403, body: { detail: 'فقط نقش‌های مجاز می‌توانند گزارش تولید کنند' } };
+      }
+      return { status: 502, rawBody: '<html>bad gateway</html>', contentType: 'text/html' };
+    });
+    await expect(api.downloadComplianceReport({ framework: 'gdpr' })).rejects.toMatchObject({
+      status: 403,
+      message: 'فقط نقش‌های مجاز می‌توانند گزارش تولید کنند',
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response('<html>bad gateway</html>', {
+            status: 502,
+            headers: { 'Content-Type': 'text/html' },
+          }),
+      ),
+    );
+    await expect(api.downloadComplianceReport({ framework: 'gdpr' })).rejects.toMatchObject({
+      status: 502,
+      message: 'درخواست ناموفق بود (کد 502)',
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('offline');
+      }),
+    );
+    await expect(api.downloadComplianceReport({ framework: 'gdpr' })).rejects.toMatchObject({
+      status: 0,
+      message: 'اتصال به سرور برقرار نشد',
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        blob: async () => {
+          throw new Error('broken');
+        },
+      })),
+    );
+    await expect(api.downloadComplianceReport({ framework: 'gdpr' })).rejects.toMatchObject({
+      status: 200,
+      message: 'پاسخ نامعتبر از سرور دریافت شد',
+    });
+  });
+
+  it('calls MITRE summary and catalog endpoints', async () => {
+    seedAuth('tok');
+    const fetchMock = mockFetch((request) => {
+      if (request.url.pathname === '/api/v1/mitre/summary') {
+        return {
+          body: {
+            total_alerts: 0,
+            mapped_alerts: 0,
+            coverage_percent: 0,
+            tactics: {},
+            techniques: [],
+            catalog: [],
+          },
+        };
+      }
+      return { body: [] };
+    });
+    await api.mitreSummary();
+    await api.mitreCatalog();
+    expect(fetchMock.calls.map((call) => call.url.pathname)).toEqual([
+      '/api/v1/mitre/summary',
+      '/api/v1/mitre/catalog',
+    ]);
+  });
+
+  it('calls RBAC role, permission and user management endpoints', async () => {
+    seedAuth('tok');
+    const fetchMock = mockFetch((request) => {
+      if (request.method === 'DELETE') return { status: 204 };
+      if (request.url.pathname === '/api/v1/rbac/roles') return { body: [] };
+      if (request.url.pathname === '/api/v1/rbac/permissions') {
+        return {
+          body: { roles: [], permissions: [], current_role: 'admin', current_permissions: [] },
+        };
+      }
+      if (request.url.pathname === '/api/v1/rbac/users' && request.method === 'GET') {
+        return { body: { items: [], total: 0 } };
+      }
+      return {
+        body: { id: 7, username: 'sara', role: 'analyst', tenant_id: 'default', is_active: true },
+      };
+    });
+
+    await api.listRoles();
+    await api.rbacMatrix();
+    await api.listUsers({ tenant_id: 'acme', role: 'auditor' });
+    await api.createUser({
+      username: 'sara',
+      password: 'Passw0rd!',
+      role: 'analyst',
+      tenant_id: 'default',
+      is_active: true,
+    });
+    await api.patchUser(7, { role: 'auditor', is_active: false });
+    await expect(api.deleteUser(7)).resolves.toBeUndefined();
+
+    const [roles, matrix, users, create, patch, del] = fetchMock.calls;
+    expect(roles.url.pathname).toBe('/api/v1/rbac/roles');
+    expect(matrix.url.pathname).toBe('/api/v1/rbac/permissions');
+    expect(users.url.search).toBe('?tenant_id=acme&role=auditor');
+    expect(create.method).toBe('POST');
+    expect(create.body).toEqual({
+      username: 'sara',
+      password: 'Passw0rd!',
+      role: 'analyst',
+      tenant_id: 'default',
+      is_active: true,
+    });
+    expect(patch.method).toBe('PATCH');
+    expect(patch.url.pathname).toBe('/api/v1/rbac/users/7');
+    expect(patch.body).toEqual({ role: 'auditor', is_active: false });
+    expect(del.method).toBe('DELETE');
+    expect(del.url.pathname).toBe('/api/v1/rbac/users/7');
+  });
+
+  it('calls tenant management endpoints with encoded ids', async () => {
+    seedAuth('tok');
+    const fetchMock = mockFetch((request) => {
+      if (request.method === 'DELETE') return { status: 204 };
+      if (request.url.pathname === '/api/v1/tenants' && request.method === 'GET') {
+        return { body: { items: [], total: 0 } };
+      }
+      return {
+        body: {
+          id: 'acme',
+          name: 'Acme',
+          description: '',
+          is_active: true,
+          created_at: 't',
+          agents_count: 0,
+          users_count: 0,
+        },
+      };
+    });
+
+    await api.listTenants({ limit: 10, offset: 0 });
+    await api.getTenant('acme/co');
+    await api.createTenant({ id: 'acme', name: 'Acme', description: 'd', is_active: true });
+    await api.patchTenant('acme', { is_active: false });
+    await expect(api.deleteTenant('acme')).resolves.toBeUndefined();
+
+    const [list, get, create, patch, del] = fetchMock.calls;
+    expect(list.url.search).toBe('?limit=10&offset=0');
+    expect(get.url.pathname).toBe('/api/v1/tenants/acme%2Fco');
+    expect(create.method).toBe('POST');
+    expect(create.url.pathname).toBe('/api/v1/tenants');
+    expect(create.body).toEqual({ id: 'acme', name: 'Acme', description: 'd', is_active: true });
+    expect(patch.method).toBe('PATCH');
+    expect(patch.url.pathname).toBe('/api/v1/tenants/acme');
+    expect(patch.body).toEqual({ is_active: false });
+    expect(del.method).toBe('DELETE');
+    expect(del.url.pathname).toBe('/api/v1/tenants/acme');
+  });
+});
+
 describe('ApiError and errorMessage', () => {
   it('exposes status and prefers error messages', () => {
     const error = new ApiError('boom', 500);

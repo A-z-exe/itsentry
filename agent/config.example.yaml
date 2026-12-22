@@ -6,7 +6,14 @@
 #   SENTINEL_PORT_SCAN_ENABLED, SENTINEL_REMOTE_ACTIONS_ENABLED,
 #   SENTINEL_COMMAND_POLL_INTERVAL_SEC, SENTINEL_QUARANTINE_DIR,
 #   SENTINEL_ALLOW_NETWORK_ISOLATION, SENTINEL_DRY_RUN_ACTIONS,
-#   SENTINEL_ISOLATION_MAX_SEC
+#   SENTINEL_ISOLATION_MAX_SEC, SENTINEL_USB_CONTROL_ENABLED,
+#   SENTINEL_USB_POLL_INTERVAL_SEC, SENTINEL_DLP_ENABLED,
+#   SENTINEL_DLP_INTERVAL_SEC, SENTINEL_DLP_PATHS, SENTINEL_DLP_MAX_FILE_BYTES,
+#   SENTINEL_DNS_MONITOR_ENABLED, SENTINEL_DNS_INTERVAL_SEC,
+#   SENTINEL_DNS_LOG_PATH, SENTINEL_DNS_BLOCKLIST,
+#   SENTINEL_DNS_SUSPICIOUS_TLDS, SENTINEL_DNS_MAX_DOMAIN_LENGTH,
+#   SENTINEL_DNS_QUERY_THRESHOLD, SENTINEL_DNS_WINDOW_SEC,
+#   SENTINEL_DNS_ENTROPY_THRESHOLD, SENTINEL_DNS_ANOMALY_COOLDOWN_SEC
 
 manager_url: "http://localhost:8000"
 api_key: "change-me-agent-api-key"
@@ -70,6 +77,28 @@ allow_network_isolation: false
 # When true every action is simulated (nothing is killed/moved/changed).
 dry_run_actions: false
 isolation_max_sec: 1800
+
+# Phase 5: USB/device control, DLP and DNS monitoring (opt-in).
+usb_control_enabled: false
+usb_poll_interval_sec: 3
+dlp_enabled: false
+dlp_interval_sec: 10
+# Files/directories scanned for secrets and sensitive identifiers
+# dlp_paths:
+#   - "C:\\Users\\Public\\Documents"
+dlp_max_file_bytes: 1048576
+dns_monitor_enabled: false
+dns_interval_sec: 5
+# dnsmasq-style query log; on Windows the resolver cache is used when unset
+# dns_log_path: "/var/log/dnsmasq.log"
+# dns_blocklist:
+#   - "malware.example"
+dns_suspicious_tlds: ["xyz", "top", "tk", "pw"]
+dns_max_domain_length: 50
+dns_query_threshold: 20
+dns_window_sec: 10
+dns_entropy_threshold: 3.6
+dns_anomaly_cooldown_sec: 300
 
 # Transport security
 verify_tls: true
