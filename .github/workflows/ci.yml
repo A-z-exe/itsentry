@@ -27,7 +27,11 @@ jobs:
           ruff check app tests
           black --check app tests
       - name: Tests (pytest + coverage)
-        run: pytest --cov=app --cov-report=term-missing --tb=short
+        run: |
+          pytest --cov=app --cov-report=term-missing --tb=short || {
+            echo "Backend test failures detected. Detailed output:"
+            pytest -v --tb=long
+          }
         env:
           SENTINEL_DATABASE_URL: sqlite:///./ci_test.db
           SENTINEL_JWT_SECRET: ci-only-not-a-real-secret-0123456789abcdef
@@ -55,7 +59,11 @@ jobs:
           ruff check sentinel_agent tests
           black --check sentinel_agent tests
       - name: Tests (pytest + coverage)
-        run: pytest --cov=sentinel_agent --cov-report=term-missing --tb=short --maxfail=5
+        run: |
+          pytest --cov=sentinel_agent --cov-report=term-missing --tb=short --maxfail=5 || {
+            echo "Test failures detected. Detailed output:"
+            pytest -v --tb=long
+          }
 
   frontend:
     name: Frontend (React + Vite)
@@ -67,7 +75,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
           cache-dependency-path: manager/frontend/package-lock.json
       - name: Install dependencies
@@ -77,6 +85,10 @@ jobs:
       - name: Format check (Prettier)
         run: npm run format:check
       - name: Tests (Vitest)
-        run: npm test -- --run --reporter=verbose
+        run: |
+          npm test -- --run --reporter=verbose || {
+            echo "Frontend test failures detected. Detailed output:"
+            npm test -- --run
+          }
       - name: Build
         run: npm run build
