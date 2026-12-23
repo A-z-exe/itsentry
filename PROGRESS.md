@@ -140,5 +140,6 @@
 | 2026-12-19 | `backups/sentinel_backup_20261219_195412.zip` | بکاپ شروع فاز ۵ Advanced (قبل از تغییرات Threat Intel / YARA / Compliance / RBAC / Multi-Tenant / USB-DLP-DNS) |
 | 2026-12-22 | `backups/sentinel_backup_20261222_221701.zip` | بکاپ پیش از commit و tag نهایی v1.0.0 (تمام فازها تکمیل) |
 | 2026-12-24 | `backups/sentinel_backup_20261224_004657.zip` | بکاپ پیش از commit و tag v1.0.1 (رفع خطای CI + ساخت نسخه‌های EXE ویندوز در حالت ادمین و کاربر شبکه) |
+| 2026-12-24 | `backups/sentinel_backup_20261224_014735.zip` | بکاپ پیش از commit و tag v1.0.2 (رفع ایرادات پلتفرمی تست‌های CI در Agent و Frontend و سازگاری با Node 22/jsdom) |
 
 > فهرست کامل در `backups/backup_log.txt` (خارج از گیت).
