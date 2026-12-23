@@ -139,5 +139,6 @@
 | 2026-12-19 | `backups/sentinel_backup_20261219_182211.zip` | بکاپ بلافاصله قبل از commit و tag فاز ۴ Response (`v0.4.0-response`) |
 | 2026-12-19 | `backups/sentinel_backup_20261219_195412.zip` | بکاپ شروع فاز ۵ Advanced (قبل از تغییرات Threat Intel / YARA / Compliance / RBAC / Multi-Tenant / USB-DLP-DNS) |
 | 2026-12-22 | `backups/sentinel_backup_20261222_221701.zip` | بکاپ پیش از commit و tag نهایی v1.0.0 (تمام فازها تکمیل) |
+| 2026-12-24 | `backups/sentinel_backup_20261224_004657.zip` | بکاپ پیش از commit و tag v1.0.1 (رفع خطای CI + ساخت نسخه‌های EXE ویندوز در حالت ادمین و کاربر شبکه) |
 
 > فهرست کامل در `backups/backup_log.txt` (خارج از گیت).

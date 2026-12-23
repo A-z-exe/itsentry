@@ -5,6 +5,21 @@ Format based on [Keep a Changelog](https://keepachangelog.com/) and [SemVer](htt
 
 ## [Unreleased]
 
+### Added
+- **Windows EXE Builds (v1.0.1)**
+  - `SentinelManager.exe` — FastAPI backend + embedded React frontend + SQLite for Windows (network admin/server installation)
+  - `SentinelAgentAdmin.exe` — Agent with full collectors + remote actions (admin/network version)
+  - `SentinelAgentUser.exe` — Agent monitoring-only (user/network version): remote actions disabled, collectors trimmed
+- Build scripts `scripts/build_windows_manager.ps1` and `scripts/build_windows_agent.ps1`
+- User-mode config `agent/config_user.yaml` for monitoring-only deployment
+
+### Fixed
+- **CI (GitHub Actions)**
+  - Added explicit `psutil>=5.9` install for agent job on ubuntu-latest (fixes `ModuleNotFoundError: psutil` collection errors)
+  - Added `--tb=short` and `--maxfail=5` to pytest runs for clearer failure output
+  - Added `--reporter=verbose` to frontend vitest runs
+  - Added `dist/` directory to PyInstaller EXE output path for standalone Windows delivery
+
 ---
 
 ## [1.0.0] — 2026-12-22

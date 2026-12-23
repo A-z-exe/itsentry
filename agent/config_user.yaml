@@ -1,0 +1,109 @@
+# Sentinel Agent configuration (copy to config.yaml and adjust).
+# Environment variables override values here:
+#   SENTINEL_MANAGER_URL, SENTINEL_AGENT_API_KEY, SENTINEL_HOST_ID,
+#   SENTINEL_VERIFY_TLS, SENTINEL_LOG_LEVEL, SENTINEL_HEARTBEAT_INTERVAL_SEC,
+#   SENTINEL_FIM_ENABLED, SENTINEL_HONEYPOT_ENABLED, SENTINEL_HONEYPOT_PORTS,
+#   SENTINEL_PORT_SCAN_ENABLED, SENTINEL_REMOTE_ACTIONS_ENABLED,
+#   SENTINEL_COMMAND_POLL_INTERVAL_SEC, SENTINEL_QUARANTINE_DIR,
+#   SENTINEL_ALLOW_NETWORK_ISOLATION, SENTINEL_DRY_RUN_ACTIONS,
+#   SENTINEL_ISOLATION_MAX_SEC, SENTINEL_USB_CONTROL_ENABLED,
+#   SENTINEL_USB_POLL_INTERVAL_SEC, SENTINEL_DLP_ENABLED,
+#   SENTINEL_DLP_INTERVAL_SEC, SENTINEL_DLP_PATHS, SENTINEL_DLP_MAX_FILE_BYTES,
+#   SENTINEL_DNS_MONITOR_ENABLED, SENTINEL_DNS_INTERVAL_SEC,
+#   SENTINEL_DNS_LOG_PATH, SENTINEL_DNS_BLOCKLIST,
+#   SENTINEL_DNS_SUSPICIOUS_TLDS, SENTINEL_DNS_MAX_DOMAIN_LENGTH,
+#   SENTINEL_DNS_QUERY_THRESHOLD, SENTINEL_DNS_WINDOW_SEC,
+#   SENTINEL_DNS_ENTROPY_THRESHOLD, SENTINEL_DNS_ANOMALY_COOLDOWN_SEC
+
+manager_url: "http://localhost:8000"
+api_key: "change-me-agent-api-key"
+# host_id defaults to a sanitized form of this machine's hostname
+# host_id: "PC-ENG-07"
+
+heartbeat_interval_sec: 30
+network_interval_sec: 15
+process_interval_sec: 20
+
+batch_size: 20
+flush_interval_sec: 3
+request_timeout_sec: 10
+token_refresh_margin_sec: 300
+
+suspicious_processes:
+  - powershell.exe
+  - powershell
+  - mshta.exe
+  - certutil.exe
+  - wscript.exe
+  - cscript.exe
+  - nc.exe
+  - ncat
+  - mimikatz.exe
+
+# Phase 2: File Integrity Monitor (watchdog + sha256 baseline)
+fim_enabled: true
+fim_paths:
+  - "/etc"
+  - "C:\\Windows\\System32\\drivers\\etc"
+# Paths/patterns flagged sensitive -> SENSITIVE_FILE_CHANGE instead of FIM_VIOLATION.
+# Defaults: /etc, /usr/bin, /usr/sbin, /bin, /sbin,
+#           c:/windows/system32/config, c:/windows/system32/drivers/etc
+# fim_sensitive_patterns:
+#   - "/etc"
+#   - "c:/windows/system32/config"
+# Optional JSON file to persist the hash baseline between restarts
+# fim_baseline_file: "C:\\ProgramData\\Sentinel\\fim_baseline.json"
+fim_interval_sec: 30
+fim_debounce_sec: 0.5
+
+# Phase 2: Honeypot fake listeners (SSH, Telnet, SMB, RDP)
+honeypot_enabled: true
+honeypot_host: "0.0.0.0"
+honeypot_ports: [22, 23, 445, 3389]
+
+# Phase 2: Port-scan detection (> N distinct ports within a window)
+port_scan_enabled: true
+port_scan_threshold_ports: 10
+port_scan_window_sec: 5
+port_scan_interval_sec: 2
+
+# Phase 4: Remote response actions (opt-in; disabled by default).
+remote_actions_enabled: false
+command_poll_interval_sec: 5
+# quarantine_dir: "C:\\ProgramData\\Sentinel\\quarantine"
+# network_isolate requires this explicit flag on the endpoint; rules are only
+# applied on Windows and are auto-removed after isolation_max_sec.
+allow_network_isolation: false
+# When true every action is simulated (nothing is killed/moved/changed).
+dry_run_actions: false
+isolation_max_sec: 1800
+
+# Phase 5: USB/device control, DLP and DNS monitoring (opt-in).
+usb_control_enabled: false
+usb_poll_interval_sec: 3
+dlp_enabled: false
+dlp_interval_sec: 10
+# Files/directories scanned for secrets and sensitive identifiers
+# dlp_paths:
+#   - "C:\\Users\\Public\\Documents"
+dlp_max_file_bytes: 1048576
+dns_monitor_enabled: false
+dns_interval_sec: 5
+# dnsmasq-style query log; on Windows the resolver cache is used when unset
+# dns_log_path: "/var/log/dnsmasq.log"
+# dns_blocklist:
+#   - "malware.example"
+dns_suspicious_tlds: ["xyz", "top", "tk", "pw"]
+dns_max_domain_length: 50
+dns_query_threshold: 20
+dns_window_sec: 10
+dns_entropy_threshold: 3.6
+dns_anomaly_cooldown_sec: 300
+
+# Transport security
+verify_tls: true
+# ca_cert: "/etc/sentinel/ca.pem"
+# client_cert: "/etc/sentinel/agent.crt"
+# client_key: "/etc/sentinel/agent.key"
+
+log_level: "INFO"
