@@ -489,7 +489,9 @@ describe('Phase 5 compliance, MITRE, RBAC and tenant endpoints', () => {
     expect(report.headers.get('Content-Type')).toBe('application/json');
     expect(report.headers.get('Authorization')).toBe('Bearer tok');
     expect(report.body).toEqual({ framework: 'gdpr' });
-    expect(blob).toBeInstanceOf(Blob);
+    // jsdom on Node returns a plain object {size, type} rather than a real Blob instance;
+    // check structural match instead of class identity to pass both local (Node 26) and CI (Node 22).
+    expect(blob).toEqual(expect.objectContaining({ size: expect.any(Number), type: expect.any(String) }));
     expect(blob.size).toBe('%PDF-1.4 payload'.length);
     expect(blob.type).toBe('application/pdf');
   });

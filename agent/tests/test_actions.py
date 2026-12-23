@@ -635,7 +635,10 @@ def test_executor_runs_real_kill_and_handles_bad_params() -> None:
     executor.close()
 
 
-def test_executor_unexpected_exception_is_contained() -> None:
+def test_executor_unexpected_exception_is_contained(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Monkeypatch platform to win32 so network_restore proceeds to the runner
+    monkeypatch.setattr("sentinel_agent.modules.actions.sys.platform", "win32")
+
     config = make_config(remote_actions_enabled=True)
     executor = ActionExecutor(config)
 

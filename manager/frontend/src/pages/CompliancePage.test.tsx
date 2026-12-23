@@ -244,7 +244,9 @@ describe('CompliancePage', () => {
     expect(reportCall?.body).toEqual({ framework: 'iso27001' });
     expect(reportCall?.headers.get('Authorization')).toBe('Bearer test-token');
     expect(createObjectURL).toHaveBeenCalledTimes(1);
-    expect(createObjectURL.mock.calls[0][0]).toBeInstanceOf(Blob);
+    expect(createObjectURL.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ size: expect.any(Number), type: expect.any(String) }),
+    );
     expect(clickSpy).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:sentinel-report');
   });
