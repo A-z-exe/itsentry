@@ -147,3 +147,4 @@
 
  | 2026-12-24 | `backups/sentinel_backup_20261224_142953.zip` | بکاپ پیش از رفع خطاهای CI نسخه ۱.۰.۲ (آزمون‌های Agent و فرانت‌اند) |
  | 2026-12-24 | `backups/sentinel_backup_20261224_144500.zip` | بکاپ پیش از commit نهایی رفع خطاهای CI (پیش از push) |
+ | 2026-12-24 | `backups/sentinel_backup_20261224_144850.zip` | بکاپ پس از commit نهایی رفع خطاهای CI (قبل از push نهایی) |

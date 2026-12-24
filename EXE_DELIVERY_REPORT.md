@@ -1,7 +1,7 @@
 # 📦 گزارش تحویل نسخه‌های EXE ویندوز
 
 **تاریخ:** ۲۴ دی ۱۴۰۵ (۲۴ دسامبر ۲۰۲۶)  
-**نسخه:** `1.0.1` · تگ: `v1.0.1` · کامیت: `807e0df`
+**نسخه:** `1.0.2` · تگ: `v1.0.2` · کامیت: `d3d844d`
 
 ---
 
@@ -24,9 +24,9 @@
 
 | EXE | اندازه | حالت | کاربرد |
 |-----|-------|------|--------|
-| `SentinelManager.exe` | 2.8 MB | سرور | نصب روی سرور شبکه؛ شامل FastAPI + داشبورد React + SQLite |
-| `SentinelAgentAdmin.exe` | 5.5 MB | ادمین شبکه | نصب روی سرورها/سیستم‌های مهم؛ تمام collectors + remote actions فعال |
-| `SentinelAgentUser.exe` | 5.5 MB | کاربر شبکه | نصب روی سیستم‌های کاربران؛ فقط پایش، remote actions غیرفعال |
+| `SentinelManager.exe` | 14.5 MB | سرور | نصب روی سرور شبکه؛ شامل FastAPI + داشبورد React + SQLite + تمام collectors |
+| `SentinelAgentAdmin.exe` | 10.7 MB | ادمین شبکه | نصب روی سرورها/سیستم‌های مهم؛ تمام collectors + remote actions فعال |
+| `SentinelAgentUser.exe` | 10.7 MB | کاربر شبکه | نصب روی سیستم‌های کاربران؛ فقط پایش، remote actions غیرفعال |
 
 ### مشخصات Agent — حالت ادمین شبکه
 - تمام 11 daemon thread فعال (network, process, FIM, honeypot, port-scan, USB, DLP, DNS, actions, sender, heartbeat)

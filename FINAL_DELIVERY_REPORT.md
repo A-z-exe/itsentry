@@ -1,7 +1,7 @@
 # 📦 گزارش نهایی تحویل Sentinel (v1.0.2)
 
 **تاریخ:** ۲۴ دی ۱۴۰۵ (۲۴ دسامبر ۲۰۲۶)  
-**نسخه:** `1.0.2` · تگ: `v1.0.2` · کامیت: `6a92e2c`
+**نسخه:** `1.0.2` · تگ: `v1.0.2` · کامیت: `d3d844d`
 
 ---
 
@@ -75,14 +75,14 @@ SentinelAgentUser.exe -c agent\config_user.yaml
 
 ```powershell
 git log --oneline -5
-6a92e2c docs: add v1.0.2 release notes and backup history
-051bd01 fix: make CI tests platform-conditional
-43f8b12 fix(ci): Add detailed error output for failing tests and fix Node version to 22
-807e0df fix(ci) + feat(build): Resolve CI failure and add Windows EXE builds
-ef30552 feat: Phase 5 Advanced - Threat Intel, YARA, Compliance, MITRE, RBAC, Multi-Tenant, Agent USB/DLP/DNS
+d3d844d fix(ci): fix platform-dependent paths and formatting in agent/frontend tests
+a0af83e docs: add backup entry for final v1.0.2 commits
+19476fd docs: add CI fix and EXE delivery reports
+e176c18 build: include PyInstaller build scripts and specs
+81dfce0 fix(build): correct pathedh typo to pathex in agent build script
 ```
 
-- **Tag**: `v1.0.2` — pushed `main --tags`
+- **Tag**: `v1.0.2` — pushed `main --tags` (force updated)
 - **Verify**: `git ls-remote --tags origin | Select-String v1.0.2`
 
 ---
