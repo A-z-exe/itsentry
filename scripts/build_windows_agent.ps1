@@ -22,7 +22,7 @@ $spec_admin = @"
 # -*- mode: python ; pyinstaller: single -*-
 a = Analysis(
     ["sentinel_agent/main.py"],
-    pathedh=[agent],
+    pathex=[agent],
     binaries=[],
     clean=True,
     inferredfrom=["sentinel_agent.main"],
@@ -67,7 +67,7 @@ $spec_user = @"
 # -*- mode: python ; pyinstaller: single -*-
 a = Analysis(
     ["sentinel_agent/main.py"],
-    pathedh=[agent],
+    pathex=[agent],
     binaries=[],
     clean=True,
     inferredfrom=["sentinel_agent.main"],
