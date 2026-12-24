@@ -141,5 +141,6 @@
 | 2026-12-22 | `backups/sentinel_backup_20261222_221701.zip` | بکاپ پیش از commit و tag نهایی v1.0.0 (تمام فازها تکمیل) |
 | 2026-12-24 | `backups/sentinel_backup_20261224_004657.zip` | بکاپ پیش از commit و tag v1.0.1 (رفع خطای CI + ساخت نسخه‌های EXE ویندوز در حالت ادمین و کاربر شبکه) |
 | 2026-12-24 | `backups/sentinel_backup_20261224_014735.zip` | بکاپ پیش از commit و tag v1.0.2 (رفع ایرادات پلتفرمی تست‌های CI در Agent و Frontend و سازگاری با Node 22/jsdom) |
+| 2026-12-24 | `backups/sentinel_backup_20261224_141432.zip` | بکاپ پیش از commit‌های نهایی v1.0.2 (تایپ `pathedh`→`pathex` + اضافه‌کردن build scripts/specs و reportها) |
 
 > فهرست کامل در `backups/backup_log.txt` (خارج از گیت).
