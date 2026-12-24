@@ -144,3 +144,6 @@
 | 2026-12-24 | `backups/sentinel_backup_20261224_141432.zip` | بکاپ پیش از commit‌های نهایی v1.0.2 (تایپ `pathedh`→`pathex` + اضافه‌کردن build scripts/specs و reportها) |
 
 > فهرست کامل در `backups/backup_log.txt` (خارج از گیت).
+
+ | 2026-12-24 | `backups/sentinel_backup_20261224_142953.zip` | بکاپ پیش از رفع خطاهای CI نسخه ۱.۰.۲ (آزمون‌های Agent و فرانت‌اند) |
+ | 2026-12-24 | `backups/sentinel_backup_20261224_144500.zip` | بکاپ پیش از commit نهایی رفع خطاهای CI (پیش از push) |

@@ -17,12 +17,16 @@ def test_risk_score_flags_watchlisted_name() -> None:
     assert pm.risk_score("powershell.exe", "") == 3
     # Use platform-appropriate path for Windows PowerShell
     import os
-    windows_power = os.path.join("Windows", "System32", "WindowsPowerShell", "v1.0", "PowerShell.EXE")
+
+    windows_power = os.path.join(
+        "Windows", "System32", "WindowsPowerShell", "v1.0", "PowerShell.EXE"
+    )
     assert pm.risk_score(windows_power) == 3
 
 
 def test_risk_score_ignores_benign_processes() -> None:
     import os
+
     windows_notes = os.path.join("notes.txt")
     assert pm.risk_score("notepad.exe", f"notepad.exe {windows_notes}") == 0
     assert pm.risk_score("", "") == 0
